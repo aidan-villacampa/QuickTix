@@ -1,0 +1,141 @@
+# TixFix
+
+TixFix is a headless ticket and support library for web applications, written in TypeScript.
+
+It records what each user does, turns problems into tickets, and attaches the user's recent activity to every ticket so a developer can see what led up to it. Everything is stored in your own database. TixFix ships no interface: you build the screens, and it supplies the tools behind them.
+
+## What you get
+
+- **Per-user activity logs:** custom events, errors, failed requests, page changes, clicks, console output and browser details. Each source can be switched off.
+- **Tickets with a look-back trail:** opened by users, by browser errors or by server errors. The user's recent events are copied onto the ticket.
+- **Duplicate grouping:** a repeated error adds to its open ticket instead of opening another.
+- **Support workflow:** status, priority, severity, assignment, tags, comments, internal notes, attachments and full change history.
+- **Access rules:** users see only their own tickets. Support and developer roles see all of them. You decide who has which role.
+- **Privacy tools:** built-in redaction, your own redaction hook, log retention, and export and deletion of one user's data.
+- **Your storage:** PostgreSQL, MySQL, Supabase, Prisma, Drizzle, MongoDB, or an adapter you write.
+- **GitHub issues:** an optional sync that opens an issue for each ticket.
+
+There are no runtime dependencies.
+
+## Install
+
+```sh
+npm install tixfix
+```
+
+TixFix needs Node.js 22 or later on the server.
+
+## Set up the server
+
+Apply [`schema/postgres.sql`](schema/postgres.sql) to your database, then create one server and mount it.
+
+```ts
+import { createServer } from "node:http";
+
+import { Pool } from "pg";
+import { createTixFixPostgresAdapter } from "tixfix/adapters/postgres";
+import { createTixFixNodeHttpHandler, createTixFixServer } from "tixfix/server";
+
+import { findSessionUser } from "./your-auth";
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+export const tixFixServer = createTixFixServer({
+  storage: createTixFixPostgresAdapter({ pool }),
+  resolveCaller: async (request) => {
+    const user = await findSessionUser(request.headers.get("cookie"));
+    if (!user) return null;
+    return { userId: user.id, role: user.isStaff ? "support" : "user" };
+  },
+});
+
+const handleTixFixRequest = createTixFixNodeHttpHandler(tixFixServer);
+
+createServer((request, response) => {
+  if (request.url?.startsWith("/api/tixfix/")) {
+    void handleTixFixRequest(request, response);
+    return;
+  }
+  response.end("Your app");
+}).listen(3000);
+```
+
+## Set up the browser
+
+```ts
+import { createTixFixClient } from "tixfix/client";
+
+export const tixFixClient = createTixFixClient({ endpoint: "/api/tixfix" });
+
+// After login
+await tixFixClient.tixFixIdentifyUser("user_123");
+
+// Anywhere in your app
+tixFixClient.tixFixLogEvent("checkout_started", { cartSize: 3 });
+
+// From your own support form
+await tixFixClient.tixFixSubmitTicket({
+  title: "I cannot pay",
+  description: "The pay button does nothing.",
+});
+
+// On logout
+await tixFixClient.tixFixResetIdentity();
+```
+
+Uncaught browser errors now open tickets without further code.
+
+## Entry points
+
+| Import                       | Runs in         | Contains                                  |
+| ---------------------------- | --------------- | ----------------------------------------- |
+| `tixfix/client`              | Browser         | `createTixFixClient`                      |
+| `tixfix/server`              | Server          | `createTixFixServer`, the Node.js bridge  |
+| `tixfix/adapters/*`          | Server          | One storage adapter per database          |
+| `tixfix/integrations/github` | Server          | `createTixFixGithubIssueSync`             |
+| `tixfix`                     | Both            | Shared types, constants and `TixFixError` |
+| `tixfix/schema/*`            | Migration tools | SQL files and the Prisma models           |
+
+Every method starts with `tixFix`, every type with `TixFix`, every table with `tixfix_` and every header with `x-tixfix-`. TixFix adds nothing to `window`.
+
+## Documentation
+
+- [Quick start](docs/quick-start.md)
+- [Client SDK](docs/client-sdk.md)
+- [Server core](docs/server-core.md)
+- [HTTP API](docs/http-api.md)
+- [Event reference](docs/event-reference.md)
+- [Storage adapters](docs/storage-adapters.md)
+- [Writing a storage adapter](docs/writing-a-storage-adapter.md)
+- [Data schema](docs/data-schema.md)
+- [Privacy and retention](docs/privacy-and-retention.md)
+- [GitHub sync](docs/github-sync.md)
+
+Run `npm run docs:dev` in this repository to read them as a website.
+
+## Example app
+
+```sh
+npm install
+npm run example
+```
+
+Open <http://127.0.0.1:4180>. The example is a plain Node.js server and one HTML page in [`examples/basic-app`](examples/basic-app). It keeps its data in memory, and its login is not secure.
+
+## Development
+
+| Command              | What it does                                         |
+| -------------------- | ---------------------------------------------------- |
+| `npm test`           | Runs the tests                                       |
+| `npm run verify`     | Checks formatting, lint, types and tests, and builds |
+| `npm run docs:build` | Builds the documentation site                        |
+
+The PostgreSQL adapter is tested against an in-process PostgreSQL engine. To test against live databases, set `TIXFIX_TEST_POSTGRES_URL`, `TIXFIX_TEST_MYSQL_URL` or `TIXFIX_TEST_MONGODB_URL`. Use empty throwaway databases, because the tests delete data.
+
+## Author
+
+Aidan Villacampa
+
+## License
+
+[MIT](LICENSE)

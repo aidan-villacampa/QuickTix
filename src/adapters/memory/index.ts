@@ -1,0 +1,1 @@
+export { createTixFixMemoryAdapter } from "./createTixFixMemoryAdapter";

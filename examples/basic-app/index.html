@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TixFix example</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body {
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        max-width: 44rem;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      button,
+      input,
+      textarea {
+        font: inherit;
+      }
+      label {
+        display: block;
+        margin-bottom: 0.5rem;
+      }
+      input,
+      textarea {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        background: #f4f4f4;
+        color: #111;
+        padding: 1rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>TixFix example</h1>
+    <p>
+      This page belongs to the example, not to the library. Every button calls
+      TixFix the way your own interface would.
+    </p>
+
+    <h2>Session</h2>
+    <p id="session" role="status">Logged out</p>
+    <button type="button" data-login="alice">Log in as Alice (user)</button>
+    <button type="button" data-login="sam">Log in as Sam (support)</button>
+    <button type="button" id="logout">Log out</button>
+
+    <h2>Activity</h2>
+    <button type="button" id="log-event">Log a custom event</button>
+    <button type="button" id="browser-error">Throw a browser error</button>
+    <button type="button" id="server-error">Cause a server error</button>
+    <p>
+      The same browser error is reported at most once a minute per page load.
+      Reload the page and throw it again to see it grouped.
+    </p>
+
+    <h2>Ask for help</h2>
+    <form id="ticket-form">
+      <label>Title <input name="title" required /></label>
+      <label
+        >Description <textarea name="description" required></textarea>
+      </label>
+      <button type="submit">Submit ticket</button>
+    </form>
+
+    <h2>Tickets</h2>
+    <button type="button" id="refresh">Refresh</button>
+    <ul id="tickets"></ul>
+    <pre id="details" hidden></pre>
+
+    <script type="module">
+      import { createTixFixClient } from "/tixfix/client.js";
+
+      const tixFixClient = createTixFixClient({
+        environment: { appVersion: "example" },
+      });
+
+      const find = (selector) => document.querySelector(selector);
+      const onClick = (selector, action) =>
+        find(selector).addEventListener("click", action);
+
+      async function showTicket(ticketId) {
+        const details = await tixFixClient.tixFixGetTicket(ticketId);
+        find("#details").textContent = JSON.stringify(details, null, 2);
+        find("#details").hidden = false;
+      }
+
+      async function showTickets() {
+        const { tickets } = await tixFixClient.tixFixListTickets();
+        const items = tickets.map((ticket) => {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = `${ticket.title} (${ticket.status}, seen ${ticket.occurrenceCount}x)`;
+          button.addEventListener("click", () => showTicket(ticket.ticketId));
+          const item = document.createElement("li");
+          item.append(button);
+          return item;
+        });
+        find("#tickets").replaceChildren(...items);
+      }
+
+      function showSession(userId) {
+        find("#session").textContent = userId
+          ? `Logged in as ${userId}`
+          : "Logged out";
+      }
+
+      async function restoreSession() {
+        const response = await fetch("/demo/session");
+        const { userId } = await response.json();
+        if (userId) await tixFixClient.tixFixIdentifyUser(userId);
+        showSession(userId);
+        await showTickets();
+      }
+
+      async function logIn(userId) {
+        await fetch(`/demo/login/${userId}`, { method: "POST" });
+        await tixFixClient.tixFixIdentifyUser(userId);
+        showSession(userId);
+        await showTickets();
+      }
+
+      for (const button of document.querySelectorAll("[data-login]")) {
+        button.addEventListener("click", () => logIn(button.dataset.login));
+      }
+
+      onClick("#logout", async () => {
+        await tixFixClient.tixFixResetIdentity();
+        await fetch("/demo/logout", { method: "POST" });
+        showSession(null);
+        find("#details").hidden = true;
+        await showTickets();
+      });
+
+      onClick("#log-event", () => {
+        tixFixClient.tixFixLogEvent("checkout_started", { cartSize: 3 });
+      });
+
+      onClick("#browser-error", () => {
+        throw new Error("The demo button failed on purpose");
+      });
+
+      onClick("#server-error", () => fetch("/demo/server-error"));
+
+      onClick("#refresh", showTickets);
+
+      find("#ticket-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const { title, description } = Object.fromEntries(new FormData(form));
+        await tixFixClient.tixFixSubmitTicket({ title, description });
+        form.reset();
+        await showTickets();
+      });
+
+      await restoreSession();
+    </script>
+  </body>
+</html>

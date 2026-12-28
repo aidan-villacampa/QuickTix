@@ -1,0 +1,199 @@
+# Server core
+
+The server core receives activity from browsers, manages tickets and enforces access. Create one server and reuse it.
+
+```ts
+import { createTixFixServer } from "tixfix/server";
+
+import { resolveTixFixCaller, storage } from "./your-app";
+
+export const tixFixServer = createTixFixServer({
+  storage,
+  resolveCaller: resolveTixFixCaller,
+  triggers: { clientError: true, serverError: true, userSubmitted: true },
+  lookback: { maxEvents: 200, maxAgeMinutes: 30 },
+  retention: { logDays: 30 },
+});
+```
+
+## Configuration
+
+| Option                   | Default         | Purpose                                                                     |
+| ------------------------ | --------------- | --------------------------------------------------------------------------- |
+| `storage`                | Required        | A [storage adapter](storage-adapters.md).                                   |
+| `resolveCaller`          | Required        | Identifies the caller from your own session or token.                       |
+| `basePath`               | `/api/tixfix`   | The path the handler is mounted at.                                         |
+| `triggers.userSubmitted` | `true`          | Accepts tickets from users. When `false`, submitting one gives `forbidden`. |
+| `triggers.clientError`   | `true`          | Opens tickets from browser errors.                                          |
+| `triggers.serverError`   | `true`          | Opens tickets from `tixFixCaptureServerError`.                              |
+| `lookback.maxEvents`     | `200`           | Most events copied onto a new ticket. `0` turns the trail off.              |
+| `lookback.maxAgeMinutes` | `30`            | Oldest event copied onto a new ticket.                                      |
+| `retention.logDays`      | `30`            | Days to keep logs, or `null` to keep them forever.                          |
+| `redact`                 | None            | Changes or drops each log event before it is stored.                        |
+| `onInternalError`        | `console.error` | Receives failures TixFix contains, such as a failing event listener.        |
+| `clock`                  | System time     | Supplies the current time. Useful in tests.                                 |
+
+Switching off an error trigger stops tickets, not logging. The errors still appear in the user's trail.
+
+## Callers
+
+Every ticket method takes a caller first. TixFix decides access from these three fields:
+
+```ts
+import type { TixFixCaller } from "tixfix/server";
+
+export const caller: TixFixCaller = {
+  userId: "user_123",
+  anonymousId: null,
+  role: "user",
+};
+```
+
+For HTTP requests, TixFix builds the caller from `resolveCaller` and the anonymous ID header. When you call methods yourself, build it from data you trust.
+
+For jobs and integrations with no user, use `TIXFIX_SYSTEM_CALLER`. It has full access, so never use it to answer a user's request.
+
+## Roles
+
+| Action                        | `user`              | `support` and `developer` |
+| ----------------------------- | ------------------- | ------------------------- |
+| Submit a ticket               | Yes                 | Yes                       |
+| List and read tickets         | Their own           | All                       |
+| Read the trail and history    | No                  | Yes                       |
+| Read and write internal notes | No                  | Yes                       |
+| Comment and attach files      | On their own        | On all                    |
+| Change status                 | Close or reopen own | Any allowed change        |
+| Change anything else          | No                  | Yes                       |
+
+`support` and `developer` have the same access. The separate names let you tell them apart in history and comments. A ticket the caller may not see is reported as `not_found`, so its existence is not revealed.
+
+Users never receive the fields `fingerprint`, `openFingerprint`, `affectedUserIds` and `externalIssueUrl`.
+
+## Tickets
+
+```ts
+import { TIXFIX_SYSTEM_CALLER } from "tixfix/server";
+
+import { tixFixServer } from "./tixfix-server";
+
+export async function escalate(ticketId: string) {
+  await tixFixServer.tixFixUpdateTicket(TIXFIX_SYSTEM_CALLER, ticketId, {
+    status: "in_progress",
+    priority: "urgent",
+    assigneeId: "dev_7",
+    tags: ["payments"],
+  });
+  await tixFixServer.tixFixAddComment(TIXFIX_SYSTEM_CALLER, ticketId, {
+    body: "Escalated by the payments monitor.",
+    visibility: "internal",
+  });
+}
+```
+
+| Method                                          | Purpose                                              |
+| ----------------------------------------------- | ---------------------------------------------------- |
+| `tixFixCreateTicket(caller, input)`             | Creates a user-submitted ticket.                     |
+| `tixFixGetTicket(caller, ticketId)`             | Reads one ticket with everything the caller may see. |
+| `tixFixListTickets(caller, filter?)`            | Reads one page of tickets, newest first.             |
+| `tixFixUpdateTicket(caller, ticketId, changes)` | Changes a ticket and records its history.            |
+| `tixFixAddComment(caller, ticketId, input)`     | Adds a public comment or an internal note.           |
+| `tixFixAddAttachment(caller, ticketId, input)`  | Records a file you have already stored.              |
+
+Fields that can change are `title`, `status`, `priority`, `severity`, `assigneeId`, `category`, `tags` and `externalIssueUrl`. Unknown fields are rejected.
+
+- **Priority:** `low`, `normal`, `high` or `urgent`. How soon to act.
+- **Severity:** `minor`, `major` or `critical`. How bad the problem is.
+- **Defaults:** submitted tickets start as `normal` and `minor`, error tickets as `normal` and `major`.
+
+### Status changes
+
+| From          | To                                  |
+| ------------- | ----------------------------------- |
+| `open`        | `in_progress`, `resolved`, `closed` |
+| `in_progress` | `open`, `resolved`, `closed`        |
+| `resolved`    | `closed`, `reopened`                |
+| `closed`      | `reopened`                          |
+| `reopened`    | `in_progress`, `resolved`, `closed` |
+
+Any other change gives `invalid_input`. Import `TIXFIX_STATUS_TRANSITIONS` from `tixfix/server` to show only the valid choices in your interface.
+
+## Report server errors
+
+```ts
+import { tixFixServer } from "./tixfix-server";
+
+export async function runJob(userId: string, job: () => Promise<void>) {
+  try {
+    await job();
+  } catch (error) {
+    await tixFixServer.tixFixCaptureServerError(error, {
+      userId,
+      environment: { job: "send-invoices" },
+    });
+    throw error;
+  }
+}
+```
+
+`tixFixCaptureServerError` never rejects, so it cannot hide the original error. Pass `userId` when you know it: without one, the ticket has no trail.
+
+## Duplicate errors
+
+TixFix builds a fingerprint from an error's name, its message and the top three stack frames. IDs, numbers, line positions, origins and build hashes are removed first, so the same bug matches across users and releases.
+
+- If an open ticket has the same fingerprint, its `occurrenceCount` goes up and the user is added to `affectedUserIds`.
+- If the earlier ticket is resolved or closed, a new ticket opens.
+- If you then reopen the earlier ticket, you get `conflict`, because only one active ticket may track an error.
+
+Only the first occurrence's trail is kept on the ticket. User-submitted tickets are never grouped.
+
+Minified code can change function names between releases, which may split one bug into two tickets.
+
+## Log events from the server
+
+Add server-side activity to a user's trail. A batch can hold up to 200 events.
+
+```ts
+import { randomUUID } from "node:crypto";
+
+import { tixFixServer } from "./tixfix-server";
+
+export async function logPayment(userId: string, amount: number) {
+  await tixFixServer.tixFixRecordLogEvents(
+    { userId, anonymousId: null, role: "user" },
+    [
+      {
+        eventId: randomUUID(),
+        sessionId: null,
+        kind: "custom",
+        name: "payment_received",
+        data: { amount },
+        occurredAt: new Date().toISOString(),
+      },
+    ],
+  );
+}
+```
+
+## Other methods
+
+| Method                          | Purpose                                                                             |
+| ------------------------------- | ----------------------------------------------------------------------------------- |
+| `tixFixHandleRequest(request)`  | Answers one web `Request`. See the [HTTP API](http-api.md).                         |
+| `tixFixOn(eventName, listener)` | Subscribes to an [event](event-reference.md). Returns a function that unsubscribes. |
+| `tixFixLinkIdentity(caller)`    | Links the caller's anonymous ID to their user ID.                                   |
+| `tixFixPurgeExpiredLogs()`      | [Deletes old logs](privacy-and-retention.md#delete-old-logs).                       |
+| `tixFixExportUserData(userId)`  | [Exports one user's data](privacy-and-retention.md#export-one-users-data).          |
+| `tixFixDeleteUserData(userId)`  | [Deletes one user's data](privacy-and-retention.md#delete-one-users-data).          |
+
+The export and deletion methods do not check a role. Decide who may call them before you expose them.
+
+## Errors
+
+Methods reject with a `TixFixError`, which has a `code` and a matching `httpStatus`. Over HTTP, server faults are sent to `onInternalError` and callers see only a general message.
+
+## Your responsibilities
+
+- **Rate limiting:** TixFix limits the size of each request, not how many arrive.
+- **CORS:** TixFix sends no CORS headers. Add them if your frontend is on another origin.
+- **Schedules:** TixFix starts no timers on the server.
