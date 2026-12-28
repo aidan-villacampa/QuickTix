@@ -1,6 +1,6 @@
 # Privacy and retention
 
-TixFix records what people do in your app, and that is personal data in many countries. This page explains what is stored and how to limit it. It is not legal advice.
+QuickTix records what people do in your app, and that is personal data in many countries. This page explains what is stored and how to limit it. It is not legal advice.
 
 ## What is never recorded
 
@@ -15,11 +15,11 @@ TixFix records what people do in your app, and that is personal data in many cou
 - Labels of the buttons and links that users click
 - Page paths, such as `/patients/1234`
 - The browser's user agent, language and time zone
-- Anything you pass to `tixFixLogEvent`
+- Anything you pass to `quickTixLogEvent`
 
 ## Built-in redaction
 
-TixFix replaces these with `[REDACTED]`:
+QuickTix replaces these with `[REDACTED]`:
 
 - Values whose key looks sensitive, such as `password`, `token`, `secret`, `apiKey`, `cookie`, `cardNumber` or `ssn`
 - Text such as `password=...` and `token: ...`
@@ -35,11 +35,11 @@ Redaction works by pattern, so it will miss things. It does not look for names, 
 The server's `redact` hook sees every log event before it is stored. Return the event, a changed copy, or `null` to drop it.
 
 ```ts
-import type { TixFixRedactHook } from "tixfix";
+import type { QuickTixRedactHook } from "quicktix";
 
 const EMAIL_ADDRESS = /[^\s@"]+@[^\s@"]+\.[^\s@"]+/g;
 
-export const redact: TixFixRedactHook = (event) => {
+export const redact: QuickTixRedactHook = (event) => {
   if (event.kind === "console") return null;
   const data = JSON.stringify(event.data).replace(EMAIL_ADDRESS, "[EMAIL]");
   return {
@@ -50,31 +50,31 @@ export const redact: TixFixRedactHook = (event) => {
 };
 ```
 
-Pass it to `createTixFixServer({ redact })`. If the hook throws, the batch is not stored.
+Pass it to `createQuickTixServer({ redact })`. If the hook throws, the batch is not stored.
 
 The hook covers log events only. Tickets and comments get the built-in redaction, so clean their text in your own form if you need more.
 
 ## Reduce what you collect
 
 - Switch off [capture sources](client-sdk.md#what-is-captured) you do not need.
-- Mark sensitive areas with `data-tixfix-ignore`.
+- Mark sensitive areas with `data-quicktix-ignore`.
 - Create the client only after the user agrees, if your rules need consent.
 - Shorten `lookback.maxAgeMinutes` and `retention.logDays`.
 
 ## The anonymous ID
 
-Each browser gets a random ID, kept in `localStorage` under `tixfix:anonymous-id`. A session ID is kept in `sessionStorage` under `tixfix:session-id`. TixFix sets no cookies.
+Each browser gets a random ID, kept in `localStorage` under `quicktix:anonymous-id`. A session ID is kept in `sessionStorage` under `quicktix:session-id`. QuickTix sets no cookies.
 
-For logged-out visitors, the anonymous ID works like a password: whoever has it can read the tickets that visitor submitted. Do not log it or put it in a URL. Call `tixFixResetIdentity` on logout, so that the next person on the same computer gets a new one.
+For logged-out visitors, the anonymous ID works like a password: whoever has it can read the tickets that visitor submitted. Do not log it or put it in a URL. Call `quickTixResetIdentity` on logout, so that the next person on the same computer gets a new one.
 
 ## Delete old logs
 
-Logs older than `retention.logDays` are deleted only when you call `tixFixPurgeExpiredLogs`. TixFix does not run it for you. Run it daily from a scheduled job:
+Logs older than `retention.logDays` are deleted only when you call `quickTixPurgeExpiredLogs`. QuickTix does not run it for you. Run it daily from a scheduled job:
 
 ```ts
-import { tixFixServer } from "./tixfix-server";
+import { quickTixServer } from "./quicktix-server";
 
-const deletedCount = await tixFixServer.tixFixPurgeExpiredLogs();
+const deletedCount = await quickTixServer.quickTixPurgeExpiredLogs();
 console.log(`Deleted ${deletedCount} expired log events`);
 ```
 
@@ -83,10 +83,10 @@ This does not touch tickets. A ticket and its trail stay until the ticket is del
 ## Export one user's data
 
 ```ts
-import { tixFixServer } from "./tixfix-server";
+import { quickTixServer } from "./quicktix-server";
 
 export async function exportSupportData(userId: string) {
-  return tixFixServer.tixFixExportUserData(userId);
+  return quickTixServer.quickTixExportUserData(userId);
 }
 ```
 
@@ -95,10 +95,10 @@ The export holds the user's logs, their linked anonymous IDs, and the tickets th
 ## Delete one user's data
 
 ```ts
-import { tixFixServer } from "./tixfix-server";
+import { quickTixServer } from "./quicktix-server";
 
 export async function deleteSupportData(userId: string) {
-  return tixFixServer.tixFixDeleteUserData(userId);
+  return quickTixServer.quickTixDeleteUserData(userId);
 }
 ```
 
@@ -108,6 +108,6 @@ Some things need separate handling:
 
 - **Error tickets they were first to hit** are deleted too, even if the error affected other people.
 - **Comments they wrote on other people's tickets** stay, as do history entries with their ID. This mostly concerns staff.
-- **Files, GitHub issues and database backups** are outside TixFix. Delete those yourself.
+- **Files, GitHub issues and database backups** are outside QuickTix. Delete those yourself.
 
 Neither method checks who is calling. Confirm the person's identity and rights first.

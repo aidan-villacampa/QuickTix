@@ -1,22 +1,22 @@
 # Writing a storage adapter
 
-An adapter is an object that implements `TixFixStorageAdapter`. TixFix handles validation, access rules, redaction and grouping before it calls the adapter, so an adapter only reads and writes.
+An adapter is an object that implements `QuickTixStorageAdapter`. QuickTix handles validation, access rules, redaction and grouping before it calls the adapter, so an adapter only reads and writes.
 
 ## Start here
 
 ```ts
-import type { TixFixStorageAdapter } from "tixfix";
+import type { QuickTixStorageAdapter } from "quicktix";
 
 import type { YourDatabase } from "./your-database";
 
-export function createYourTixFixAdapter(
+export function createYourQuickTixAdapter(
   database: YourDatabase,
-): Pick<TixFixStorageAdapter, "tixFixGetTicket" | "tixFixInsertTicket"> {
+): Pick<QuickTixStorageAdapter, "quickTixGetTicket" | "quickTixInsertTicket"> {
   return {
-    async tixFixGetTicket(ticketId) {
+    async quickTixGetTicket(ticketId) {
       return database.findTicket(ticketId);
     },
-    async tixFixInsertTicket(ticket) {
+    async quickTixInsertTicket(ticket) {
       const wasInserted = await database.insertTicketIfUnique(ticket);
       return wasInserted ? "written" : "conflict";
     },
@@ -24,55 +24,55 @@ export function createYourTixFixAdapter(
 }
 ```
 
-A finished adapter returns the full `TixFixStorageAdapter`. TypeScript lists the methods you still need.
+A finished adapter returns the full `QuickTixStorageAdapter`. TypeScript lists the methods you still need.
 
 ## Rules for every method
 
 - **Timestamps** are ISO 8601 UTC strings with milliseconds, both in and out. Convert them if your database uses another type.
 - **Missing values** are `null`, never `undefined`.
-- **Failures** should throw. TixFix wraps them in a `TixFixError` with the code `storage_failure`.
+- **Failures** should throw. QuickTix wraps them in a `QuickTixError` with the code `storage_failure`.
 - **User IDs** must be compared exactly, including case.
 
 ## Methods
 
 ### Log events
 
-| Method                                 | Must do                                                                                        |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `tixFixInsertLogEvents(events)`        | Store events, ignoring any `eventId` that already exists. Accept an empty list.                |
-| `tixFixListLogEvents(query)`           | Return matches newest first, with ties by `eventId` descending. A `limit` of `null` means all. |
-| `tixFixDeleteLogEventsBefore(cutoff)`  | Delete events strictly older than `cutoff`. Return how many.                                   |
-| `tixFixDeleteLogEventsForScope(scope)` | Delete one person's events. Return how many.                                                   |
+| Method                                   | Must do                                                                                        |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `quickTixInsertLogEvents(events)`        | Store events, ignoring any `eventId` that already exists. Accept an empty list.                |
+| `quickTixListLogEvents(query)`           | Return matches newest first, with ties by `eventId` descending. A `limit` of `null` means all. |
+| `quickTixDeleteLogEventsBefore(cutoff)`  | Delete events strictly older than `cutoff`. Return how many.                                   |
+| `quickTixDeleteLogEventsForScope(scope)` | Delete one person's events. Return how many.                                                   |
 
 ### Tickets
 
-| Method                                     | Must do                                                                                     |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `tixFixInsertTicket(ticket)`               | Return `written`, or `conflict` if the `openFingerprint` is taken.                          |
-| `tixFixGetTicket(ticketId)`                | Return the ticket or `null`.                                                                |
-| `tixFixUpdateTicket(ticketId, changes)`    | Change only the given fields. Return `written`, `missing` or `conflict`.                    |
-| `tixFixRecordTicketOccurrence(occurrence)` | Update the matching ticket in one atomic step. Return it, or `null`.                        |
-| `tixFixListTickets(query)`                 | Apply every filter that is present. Order by `createdAt`, then `ticketId`, both descending. |
-| `tixFixDeleteTicket(ticketId)`             | Delete the ticket and everything attached to it.                                            |
+| Method                                       | Must do                                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `quickTixInsertTicket(ticket)`               | Return `written`, or `conflict` if the `openFingerprint` is taken.                          |
+| `quickTixGetTicket(ticketId)`                | Return the ticket or `null`.                                                                |
+| `quickTixUpdateTicket(ticketId, changes)`    | Change only the given fields. Return `written`, `missing` or `conflict`.                    |
+| `quickTixRecordTicketOccurrence(occurrence)` | Update the matching ticket in one atomic step. Return it, or `null`.                        |
+| `quickTixListTickets(query)`                 | Apply every filter that is present. Order by `createdAt`, then `ticketId`, both descending. |
+| `quickTixDeleteTicket(ticketId)`             | Delete the ticket and everything attached to it.                                            |
 
 ### Records attached to a ticket
 
 Each has an insert method and a list method. Lists are oldest first.
 
-| Record      | Insert                             | List                             |
-| ----------- | ---------------------------------- | -------------------------------- |
-| Trail       | `tixFixInsertTicketTrailEvents`    | `tixFixListTicketTrailEvents`    |
-| Comments    | `tixFixInsertTicketComment`        | `tixFixListTicketComments`       |
-| Attachments | `tixFixInsertTicketAttachment`     | `tixFixListTicketAttachments`    |
-| History     | `tixFixInsertTicketHistoryEntries` | `tixFixListTicketHistoryEntries` |
+| Record      | Insert                               | List                               |
+| ----------- | ------------------------------------ | ---------------------------------- |
+| Trail       | `quickTixInsertTicketTrailEvents`    | `quickTixListTicketTrailEvents`    |
+| Comments    | `quickTixInsertTicketComment`        | `quickTixListTicketComments`       |
+| Attachments | `quickTixInsertTicketAttachment`     | `quickTixListTicketAttachments`    |
+| History     | `quickTixInsertTicketHistoryEntries` | `quickTixListTicketHistoryEntries` |
 
 ### Identity links
 
-| Method                                     | Must do                                                                         |
-| ------------------------------------------ | ------------------------------------------------------------------------------- |
-| `tixFixInsertIdentityLink(link)`           | Store the link unless the anonymous ID already has one. Return the stored link. |
-| `tixFixListLinkedAnonymousIds(userId)`     | Return every anonymous ID linked to the user.                                   |
-| `tixFixDeleteIdentityLinksForUser(userId)` | Delete the user's links.                                                        |
+| Method                                       | Must do                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------- |
+| `quickTixInsertIdentityLink(link)`           | Store the link unless the anonymous ID already has one. Return the stored link. |
+| `quickTixListLinkedAnonymousIds(userId)`     | Return every anonymous ID linked to the user.                                   |
+| `quickTixDeleteIdentityLinksForUser(userId)` | Delete the user's links.                                                        |
 
 ## The three parts that are easy to get wrong
 
@@ -82,7 +82,7 @@ Each has an insert method and a list method. Lists are oldest first.
 
 ### 2. Recording an occurrence must be atomic
 
-`tixFixRecordTicketOccurrence` adds one to `occurrenceCount`, sets `lastOccurredAt` and `updatedAt`, and adds the user to `affectedUserIds` if they are not there yet. Do it in one statement. Reading, changing and writing back loses counts.
+`quickTixRecordTicketOccurrence` adds one to `occurrenceCount`, sets `lastOccurredAt` and `updatedAt`, and adds the user to `affectedUserIds` if they are not there yet. Do it in one statement. Reading, changing and writing back loses counts.
 
 ### 3. Scopes have two conditions
 
@@ -107,15 +107,15 @@ ORDER BY created_at DESC, ticket_id DESC
 
 ## Test it
 
-The repository has a conformance suite that every built-in adapter passes. It is not part of the npm package, so copy `tests/adapters/tixFixAdapterConformance.ts` into your project and give it a function that returns an adapter for an empty database:
+The repository has a conformance suite that every built-in adapter passes. It is not part of the npm package, so copy `tests/adapters/quickTixAdapterConformance.ts` into your project and give it a function that returns an adapter for an empty database:
 
 ```ts
-import { createYourTixFixAdapter } from "./create-your-adapter";
-import { describeTixFixAdapterConformance } from "./tixFixAdapterConformance";
+import { createYourQuickTixAdapter } from "./create-your-adapter";
+import { describeQuickTixAdapterConformance } from "./quickTixAdapterConformance";
 import { openEmptyDatabase } from "./your-database";
 
-describeTixFixAdapterConformance("Your database", async () =>
-  createYourTixFixAdapter(await openEmptyDatabase()),
+describeQuickTixAdapterConformance("Your database", async () =>
+  createYourQuickTixAdapter(await openEmptyDatabase()),
 );
 ```
 

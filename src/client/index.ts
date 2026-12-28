@@ -1,4 +1,4 @@
-export { createTixFixClient } from "./createTixFixClient";
-export type * from "./tixFixClientTypes";
-export { TixFixError } from "../shared/TixFixError";
-export type { TixFixErrorCode } from "../shared/TixFixError";
+export { createQuickTixClient } from "./createQuickTixClient";
+export type * from "./quickTixClientTypes";
+export { QuickTixError } from "../shared/QuickTixError";
+export type { QuickTixErrorCode } from "../shared/QuickTixError";

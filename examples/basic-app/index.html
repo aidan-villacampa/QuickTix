@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TixFix example</title>
+    <title>QuickTix example</title>
     <link rel="icon" href="data:," />
     <style>
       body {
@@ -39,10 +39,10 @@
     </style>
   </head>
   <body>
-    <h1>TixFix example</h1>
+    <h1>QuickTix example</h1>
     <p>
       This page belongs to the example, not to the library. Every button calls
-      TixFix the way your own interface would.
+      QuickTix the way your own interface would.
     </p>
 
     <h2>Session</h2>
@@ -75,9 +75,9 @@
     <pre id="details" hidden></pre>
 
     <script type="module">
-      import { createTixFixClient } from "/tixfix/client.js";
+      import { createQuickTixClient } from "/quicktix/client.js";
 
-      const tixFixClient = createTixFixClient({
+      const quickTixClient = createQuickTixClient({
         environment: { appVersion: "example" },
       });
 
@@ -86,13 +86,13 @@
         find(selector).addEventListener("click", action);
 
       async function showTicket(ticketId) {
-        const details = await tixFixClient.tixFixGetTicket(ticketId);
+        const details = await quickTixClient.quickTixGetTicket(ticketId);
         find("#details").textContent = JSON.stringify(details, null, 2);
         find("#details").hidden = false;
       }
 
       async function showTickets() {
-        const { tickets } = await tixFixClient.tixFixListTickets();
+        const { tickets } = await quickTixClient.quickTixListTickets();
         const items = tickets.map((ticket) => {
           const button = document.createElement("button");
           button.type = "button";
@@ -114,14 +114,14 @@
       async function restoreSession() {
         const response = await fetch("/demo/session");
         const { userId } = await response.json();
-        if (userId) await tixFixClient.tixFixIdentifyUser(userId);
+        if (userId) await quickTixClient.quickTixIdentifyUser(userId);
         showSession(userId);
         await showTickets();
       }
 
       async function logIn(userId) {
         await fetch(`/demo/login/${userId}`, { method: "POST" });
-        await tixFixClient.tixFixIdentifyUser(userId);
+        await quickTixClient.quickTixIdentifyUser(userId);
         showSession(userId);
         await showTickets();
       }
@@ -131,7 +131,7 @@
       }
 
       onClick("#logout", async () => {
-        await tixFixClient.tixFixResetIdentity();
+        await quickTixClient.quickTixResetIdentity();
         await fetch("/demo/logout", { method: "POST" });
         showSession(null);
         find("#details").hidden = true;
@@ -139,7 +139,7 @@
       });
 
       onClick("#log-event", () => {
-        tixFixClient.tixFixLogEvent("checkout_started", { cartSize: 3 });
+        quickTixClient.quickTixLogEvent("checkout_started", { cartSize: 3 });
       });
 
       onClick("#browser-error", () => {
@@ -154,7 +154,7 @@
         event.preventDefault();
         const form = event.currentTarget;
         const { title, description } = Object.fromEntries(new FormData(form));
-        await tixFixClient.tixFixSubmitTicket({ title, description });
+        await quickTixClient.quickTixSubmitTicket({ title, description });
         form.reset();
         await showTickets();
       });

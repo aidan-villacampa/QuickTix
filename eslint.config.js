@@ -71,7 +71,7 @@ export default tseslint.config(
   },
   {
     files: ["src/**/*.ts"],
-    ignores: ["src/shared/tixFixConstants.ts"],
+    ignores: ["src/shared/quickTixConstants.ts"],
     rules: {
       "@typescript-eslint/no-magic-numbers": [
         "error",

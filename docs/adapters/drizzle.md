@@ -4,18 +4,18 @@ Works with Drizzle ORM 0.36 and later on PostgreSQL, with any PostgreSQL driver 
 
 ## 1. Add the tables
 
-Export the TixFix tables from your Drizzle schema file:
+Export the QuickTix tables from your Drizzle schema file:
 
 ```ts
 export {
-  tixFixIdentityLinksTable,
-  tixFixLogEventsTable,
-  tixFixTicketAttachmentsTable,
-  tixFixTicketCommentsTable,
-  tixFixTicketHistoryTable,
-  tixFixTicketsTable,
-  tixFixTicketTrailEventsTable,
-} from "tixfix/adapters/drizzle";
+  quickTixIdentityLinksTable,
+  quickTixLogEventsTable,
+  quickTixTicketAttachmentsTable,
+  quickTixTicketCommentsTable,
+  quickTixTicketHistoryTable,
+  quickTixTicketsTable,
+  quickTixTicketTrailEventsTable,
+} from "quicktix/adapters/drizzle";
 ```
 
 Then create and run a migration:
@@ -29,11 +29,11 @@ npx drizzle-kit migrate
 
 ```ts
 import { drizzle } from "drizzle-orm/node-postgres";
-import { createTixFixDrizzleAdapter } from "tixfix/adapters/drizzle";
+import { createQuickTixDrizzleAdapter } from "quicktix/adapters/drizzle";
 
 const database = drizzle(process.env.DATABASE_URL ?? "");
 
-export const storage = createTixFixDrizzleAdapter({ database });
+export const storage = createQuickTixDrizzleAdapter({ database });
 ```
 
 ## Query the tables yourself
@@ -43,14 +43,14 @@ The exported tables are ordinary Drizzle tables, so you can use them in reports:
 ```ts
 import { count } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { tixFixTicketsTable } from "tixfix/adapters/drizzle";
+import { quickTixTicketsTable } from "quicktix/adapters/drizzle";
 
 const database = drizzle(process.env.DATABASE_URL ?? "");
 
 export const ticketsByStatus = await database
-  .select({ status: tixFixTicketsTable.status, total: count() })
-  .from(tixFixTicketsTable)
-  .groupBy(tixFixTicketsTable.status);
+  .select({ status: quickTixTicketsTable.status, total: count() })
+  .from(quickTixTicketsTable)
+  .groupBy(quickTixTicketsTable.status);
 ```
 
-Read from the tables freely, but change tickets through TixFix. Direct writes skip history, hooks and duplicate grouping.
+Read from the tables freely, but change tickets through QuickTix. Direct writes skip history, hooks and duplicate grouping.

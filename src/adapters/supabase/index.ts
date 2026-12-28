@@ -1,2 +1,2 @@
-export { createTixFixSupabaseAdapter } from "./createTixFixSupabaseAdapter";
-export type { TixFixSupabaseAdapterConfig } from "./createTixFixSupabaseAdapter";
+export { createQuickTixSupabaseAdapter } from "./createQuickTixSupabaseAdapter";
+export type { QuickTixSupabaseAdapterConfig } from "./createQuickTixSupabaseAdapter";

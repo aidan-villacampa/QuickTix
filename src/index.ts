@@ -1,5 +1,5 @@
-export * from "./shared/tixFixTypes";
-export * from "./shared/tixFixConstants";
-export { TixFixError } from "./shared/TixFixError";
-export type { TixFixErrorCode } from "./shared/TixFixError";
-export type * from "./adapters/TixFixStorageAdapter";
+export * from "./shared/quickTixTypes";
+export * from "./shared/quickTixConstants";
+export { QuickTixError } from "./shared/QuickTixError";
+export type { QuickTixErrorCode } from "./shared/QuickTixError";
+export type * from "./adapters/QuickTixStorageAdapter";

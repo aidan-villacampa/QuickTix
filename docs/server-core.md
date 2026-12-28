@@ -3,13 +3,13 @@
 The server core receives activity from browsers, manages tickets and enforces access. Create one server and reuse it.
 
 ```ts
-import { createTixFixServer } from "tixfix/server";
+import { createQuickTixServer } from "quicktix/server";
 
-import { resolveTixFixCaller, storage } from "./your-app";
+import { resolveQuickTixCaller, storage } from "./your-app";
 
-export const tixFixServer = createTixFixServer({
+export const quickTixServer = createQuickTixServer({
   storage,
-  resolveCaller: resolveTixFixCaller,
+  resolveCaller: resolveQuickTixCaller,
   triggers: { clientError: true, serverError: true, userSubmitted: true },
   lookback: { maxEvents: 200, maxAgeMinutes: 30 },
   retention: { logDays: 30 },
@@ -22,36 +22,36 @@ export const tixFixServer = createTixFixServer({
 | ------------------------ | --------------- | --------------------------------------------------------------------------- |
 | `storage`                | Required        | A [storage adapter](storage-adapters.md).                                   |
 | `resolveCaller`          | Required        | Identifies the caller from your own session or token.                       |
-| `basePath`               | `/api/tixfix`   | The path the handler is mounted at.                                         |
+| `basePath`               | `/api/quicktix` | The path the handler is mounted at.                                         |
 | `triggers.userSubmitted` | `true`          | Accepts tickets from users. When `false`, submitting one gives `forbidden`. |
 | `triggers.clientError`   | `true`          | Opens tickets from browser errors.                                          |
-| `triggers.serverError`   | `true`          | Opens tickets from `tixFixCaptureServerError`.                              |
+| `triggers.serverError`   | `true`          | Opens tickets from `quickTixCaptureServerError`.                            |
 | `lookback.maxEvents`     | `200`           | Most events copied onto a new ticket. `0` turns the trail off.              |
 | `lookback.maxAgeMinutes` | `30`            | Oldest event copied onto a new ticket.                                      |
 | `retention.logDays`      | `30`            | Days to keep logs, or `null` to keep them forever.                          |
 | `redact`                 | None            | Changes or drops each log event before it is stored.                        |
-| `onInternalError`        | `console.error` | Receives failures TixFix contains, such as a failing event listener.        |
+| `onInternalError`        | `console.error` | Receives failures QuickTix contains, such as a failing event listener.      |
 | `clock`                  | System time     | Supplies the current time. Useful in tests.                                 |
 
 Switching off an error trigger stops tickets, not logging. The errors still appear in the user's trail.
 
 ## Callers
 
-Every ticket method takes a caller first. TixFix decides access from these three fields:
+Every ticket method takes a caller first. QuickTix decides access from these three fields:
 
 ```ts
-import type { TixFixCaller } from "tixfix/server";
+import type { QuickTixCaller } from "quicktix/server";
 
-export const caller: TixFixCaller = {
+export const caller: QuickTixCaller = {
   userId: "user_123",
   anonymousId: null,
   role: "user",
 };
 ```
 
-For HTTP requests, TixFix builds the caller from `resolveCaller` and the anonymous ID header. When you call methods yourself, build it from data you trust.
+For HTTP requests, QuickTix builds the caller from `resolveCaller` and the anonymous ID header. When you call methods yourself, build it from data you trust.
 
-For jobs and integrations with no user, use `TIXFIX_SYSTEM_CALLER`. It has full access, so never use it to answer a user's request.
+For jobs and integrations with no user, use `QUICKTIX_SYSTEM_CALLER`. It has full access, so never use it to answer a user's request.
 
 ## Roles
 
@@ -72,32 +72,32 @@ Users never receive the fields `fingerprint`, `openFingerprint`, `affectedUserId
 ## Tickets
 
 ```ts
-import { TIXFIX_SYSTEM_CALLER } from "tixfix/server";
+import { QUICKTIX_SYSTEM_CALLER } from "quicktix/server";
 
-import { tixFixServer } from "./tixfix-server";
+import { quickTixServer } from "./quicktix-server";
 
 export async function escalate(ticketId: string) {
-  await tixFixServer.tixFixUpdateTicket(TIXFIX_SYSTEM_CALLER, ticketId, {
+  await quickTixServer.quickTixUpdateTicket(QUICKTIX_SYSTEM_CALLER, ticketId, {
     status: "in_progress",
     priority: "urgent",
     assigneeId: "dev_7",
     tags: ["payments"],
   });
-  await tixFixServer.tixFixAddComment(TIXFIX_SYSTEM_CALLER, ticketId, {
+  await quickTixServer.quickTixAddComment(QUICKTIX_SYSTEM_CALLER, ticketId, {
     body: "Escalated by the payments monitor.",
     visibility: "internal",
   });
 }
 ```
 
-| Method                                          | Purpose                                              |
-| ----------------------------------------------- | ---------------------------------------------------- |
-| `tixFixCreateTicket(caller, input)`             | Creates a user-submitted ticket.                     |
-| `tixFixGetTicket(caller, ticketId)`             | Reads one ticket with everything the caller may see. |
-| `tixFixListTickets(caller, filter?)`            | Reads one page of tickets, newest first.             |
-| `tixFixUpdateTicket(caller, ticketId, changes)` | Changes a ticket and records its history.            |
-| `tixFixAddComment(caller, ticketId, input)`     | Adds a public comment or an internal note.           |
-| `tixFixAddAttachment(caller, ticketId, input)`  | Records a file you have already stored.              |
+| Method                                            | Purpose                                              |
+| ------------------------------------------------- | ---------------------------------------------------- |
+| `quickTixCreateTicket(caller, input)`             | Creates a user-submitted ticket.                     |
+| `quickTixGetTicket(caller, ticketId)`             | Reads one ticket with everything the caller may see. |
+| `quickTixListTickets(caller, filter?)`            | Reads one page of tickets, newest first.             |
+| `quickTixUpdateTicket(caller, ticketId, changes)` | Changes a ticket and records its history.            |
+| `quickTixAddComment(caller, ticketId, input)`     | Adds a public comment or an internal note.           |
+| `quickTixAddAttachment(caller, ticketId, input)`  | Records a file you have already stored.              |
 
 Fields that can change are `title`, `status`, `priority`, `severity`, `assigneeId`, `category`, `tags` and `externalIssueUrl`. Unknown fields are rejected.
 
@@ -115,18 +115,18 @@ Fields that can change are `title`, `status`, `priority`, `severity`, `assigneeI
 | `closed`      | `reopened`                          |
 | `reopened`    | `in_progress`, `resolved`, `closed` |
 
-Any other change gives `invalid_input`. Import `TIXFIX_STATUS_TRANSITIONS` from `tixfix/server` to show only the valid choices in your interface.
+Any other change gives `invalid_input`. Import `QUICKTIX_STATUS_TRANSITIONS` from `quicktix/server` to show only the valid choices in your interface.
 
 ## Report server errors
 
 ```ts
-import { tixFixServer } from "./tixfix-server";
+import { quickTixServer } from "./quicktix-server";
 
 export async function runJob(userId: string, job: () => Promise<void>) {
   try {
     await job();
   } catch (error) {
-    await tixFixServer.tixFixCaptureServerError(error, {
+    await quickTixServer.quickTixCaptureServerError(error, {
       userId,
       environment: { job: "send-invoices" },
     });
@@ -135,11 +135,11 @@ export async function runJob(userId: string, job: () => Promise<void>) {
 }
 ```
 
-`tixFixCaptureServerError` never rejects, so it cannot hide the original error. Pass `userId` when you know it: without one, the ticket has no trail.
+`quickTixCaptureServerError` never rejects, so it cannot hide the original error. Pass `userId` when you know it: without one, the ticket has no trail.
 
 ## Duplicate errors
 
-TixFix builds a fingerprint from an error's name, its message and the top three stack frames. IDs, numbers, line positions, origins and build hashes are removed first, so the same bug matches across users and releases.
+QuickTix builds a fingerprint from an error's name, its message and the top three stack frames. IDs, numbers, line positions, origins and build hashes are removed first, so the same bug matches across users and releases.
 
 - If an open ticket has the same fingerprint, its `occurrenceCount` goes up and the user is added to `affectedUserIds`.
 - If the earlier ticket is resolved or closed, a new ticket opens.
@@ -156,10 +156,10 @@ Add server-side activity to a user's trail. A batch can hold up to 200 events.
 ```ts
 import { randomUUID } from "node:crypto";
 
-import { tixFixServer } from "./tixfix-server";
+import { quickTixServer } from "./quicktix-server";
 
 export async function logPayment(userId: string, amount: number) {
-  await tixFixServer.tixFixRecordLogEvents(
+  await quickTixServer.quickTixRecordLogEvents(
     { userId, anonymousId: null, role: "user" },
     [
       {
@@ -177,23 +177,23 @@ export async function logPayment(userId: string, amount: number) {
 
 ## Other methods
 
-| Method                          | Purpose                                                                             |
-| ------------------------------- | ----------------------------------------------------------------------------------- |
-| `tixFixHandleRequest(request)`  | Answers one web `Request`. See the [HTTP API](http-api.md).                         |
-| `tixFixOn(eventName, listener)` | Subscribes to an [event](event-reference.md). Returns a function that unsubscribes. |
-| `tixFixLinkIdentity(caller)`    | Links the caller's anonymous ID to their user ID.                                   |
-| `tixFixPurgeExpiredLogs()`      | [Deletes old logs](privacy-and-retention.md#delete-old-logs).                       |
-| `tixFixExportUserData(userId)`  | [Exports one user's data](privacy-and-retention.md#export-one-users-data).          |
-| `tixFixDeleteUserData(userId)`  | [Deletes one user's data](privacy-and-retention.md#delete-one-users-data).          |
+| Method                            | Purpose                                                                             |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| `quickTixHandleRequest(request)`  | Answers one web `Request`. See the [HTTP API](http-api.md).                         |
+| `quickTixOn(eventName, listener)` | Subscribes to an [event](event-reference.md). Returns a function that unsubscribes. |
+| `quickTixLinkIdentity(caller)`    | Links the caller's anonymous ID to their user ID.                                   |
+| `quickTixPurgeExpiredLogs()`      | [Deletes old logs](privacy-and-retention.md#delete-old-logs).                       |
+| `quickTixExportUserData(userId)`  | [Exports one user's data](privacy-and-retention.md#export-one-users-data).          |
+| `quickTixDeleteUserData(userId)`  | [Deletes one user's data](privacy-and-retention.md#delete-one-users-data).          |
 
 The export and deletion methods do not check a role. Decide who may call them before you expose them.
 
 ## Errors
 
-Methods reject with a `TixFixError`, which has a `code` and a matching `httpStatus`. Over HTTP, server faults are sent to `onInternalError` and callers see only a general message.
+Methods reject with a `QuickTixError`, which has a `code` and a matching `httpStatus`. Over HTTP, server faults are sent to `onInternalError` and callers see only a general message.
 
 ## Your responsibilities
 
-- **Rate limiting:** TixFix limits the size of each request, not how many arrive.
-- **CORS:** TixFix sends no CORS headers. Add them if your frontend is on another origin.
-- **Schedules:** TixFix starts no timers on the server.
+- **Rate limiting:** QuickTix limits the size of each request, not how many arrive.
+- **CORS:** QuickTix sends no CORS headers. Add them if your frontend is on another origin.
+- **Schedules:** QuickTix starts no timers on the server.

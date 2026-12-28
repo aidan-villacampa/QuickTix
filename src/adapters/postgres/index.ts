@@ -1,5 +1,5 @@
-export { createTixFixPostgresAdapter } from "./createTixFixPostgresAdapter";
+export { createQuickTixPostgresAdapter } from "./createQuickTixPostgresAdapter";
 export type {
-  TixFixPostgresAdapterConfig,
-  TixFixPostgresPool,
-} from "./createTixFixPostgresAdapter";
+  QuickTixPostgresAdapterConfig,
+  QuickTixPostgresPool,
+} from "./createQuickTixPostgresAdapter";

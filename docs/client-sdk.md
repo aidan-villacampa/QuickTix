@@ -3,10 +3,10 @@
 The client runs in the browser. It records activity, sends it in batches and gives your interface methods for working with tickets.
 
 ```ts
-import { createTixFixClient } from "tixfix/client";
+import { createQuickTixClient } from "quicktix/client";
 
-export const tixFixClient = createTixFixClient({
-  endpoint: "/api/tixfix",
+export const quickTixClient = createQuickTixClient({
+  endpoint: "/api/quicktix",
   capture: { console: false },
   environment: { appVersion: "4.2.0" },
 });
@@ -18,18 +18,18 @@ Create one client per page load. Outside a browser it records nothing.
 
 Every option is optional.
 
-| Option                      | Default        | Purpose                                                                 |
-| --------------------------- | -------------- | ----------------------------------------------------------------------- |
-| `endpoint`                  | `/api/tixfix`  | Where the server handler is mounted.                                    |
-| `capture`                   | Everything on  | Switches capture sources off. See below.                                |
-| `autoTicketOnError`         | `true`         | Reports uncaught errors as tickets. When `false`, they are only logged. |
-| `redact`                    | None           | Changes or drops each event before it is stored in the buffer.          |
-| `environment`               | `{}`           | Extra detail for every ticket, such as the app version.                 |
-| `getHeaders`                | None           | Extra request headers, such as an authorization token.                  |
-| `transport`                 | `fetch`        | Replaces how requests are sent.                                         |
-| `flushIntervalMilliseconds` | `5000`         | Delay before captured events are sent.                                  |
-| `maxBufferedEvents`         | `500`          | Unsent events to keep while offline. The oldest are dropped first.      |
-| `onInternalError`           | `console.warn` | Receives failures inside TixFix.                                        |
+| Option                      | Default         | Purpose                                                                 |
+| --------------------------- | --------------- | ----------------------------------------------------------------------- |
+| `endpoint`                  | `/api/quicktix` | Where the server handler is mounted.                                    |
+| `capture`                   | Everything on   | Switches capture sources off. See below.                                |
+| `autoTicketOnError`         | `true`          | Reports uncaught errors as tickets. When `false`, they are only logged. |
+| `redact`                    | None            | Changes or drops each event before it is stored in the buffer.          |
+| `environment`               | `{}`            | Extra detail for every ticket, such as the app version.                 |
+| `getHeaders`                | None            | Extra request headers, such as an authorization token.                  |
+| `transport`                 | `fetch`         | Replaces how requests are sent.                                         |
+| `flushIntervalMilliseconds` | `5000`          | Delay before captured events are sent.                                  |
+| `maxBufferedEvents`         | `500`           | Unsent events to keep while offline. The oldest are dropped first.      |
+| `onInternalError`           | `console.warn`  | Receives failures inside QuickTix.                                      |
 
 ## What is captured
 
@@ -52,52 +52,56 @@ Three rules always apply:
 
 ### Exclude an element
 
-Add `data-tixfix-ignore` to stop recording interactions with an element and everything inside it. Use it where a button's label holds personal data.
+Add `data-quicktix-ignore` to stop recording interactions with an element and everything inside it. Use it where a button's label holds personal data.
 
 ```html
-<section data-tixfix-ignore>
+<section data-quicktix-ignore>
   <button>Call Maria Lopez</button>
 </section>
 ```
 
 ## Identity
 
-### `tixFixIdentifyUser(userId)`
+### `quickTixIdentifyUser(userId)`
 
 Call it after login, and on page load when the user is already logged in. It links the browser's anonymous ID to the user, so activity from before login is included in their trail.
 
 It never rejects. It resolves to `true` if the link was stored. The server checks the ID against `resolveCaller`, so the request must already carry the user's session.
 
-### `tixFixResetIdentity()`
+### `quickTixResetIdentity()`
 
 Call it on logout, while the session is still valid. It sends what is buffered, then gives the browser a new anonymous ID.
 
 ## Logging
 
-### `tixFixLogEvent(name, data?)`
+### `quickTixLogEvent(name, data?)`
 
 Adds an event to the user's log. It never throws.
 
 ```ts
-import { tixFixClient } from "./tixfix-client";
+import { quickTixClient } from "./quicktix-client";
 
-tixFixClient.tixFixLogEvent("coupon_applied", { code: "SPRING", percent: 10 });
+quickTixClient.quickTixLogEvent("coupon_applied", {
+  code: "SPRING",
+  percent: 10,
+});
 ```
 
 Use stable names, and put the details in `data`. Values that JSON cannot represent are converted.
 
-### `tixFixReportError(error)`
+### `quickTixReportError(error)`
 
 Reports an error you caught yourself. It never rejects.
 
 ```ts
-import { tixFixClient } from "./tixfix-client";
+import { quickTixClient } from "./quicktix-client";
 
 export async function saveDraft(save: () => Promise<void>) {
   try {
     await save();
   } catch (error) {
-    const { ticketId, grouped } = await tixFixClient.tixFixReportError(error);
+    const { ticketId, grouped } =
+      await quickTixClient.quickTixReportError(error);
     console.log(ticketId, grouped);
   }
 }
@@ -105,41 +109,41 @@ export async function saveDraft(save: () => Promise<void>) {
 
 `grouped` is `true` when the error was added to an existing ticket. `ticketId` is `null` when no ticket was opened. That happens when the server's `clientError` trigger is off, when reporting failed, or when the same error was already reported from this page in the last 60 seconds.
 
-### `tixFixFlush()`
+### `quickTixFlush()`
 
 Sends buffered events now. You rarely need it, because submitting a ticket and reporting an error both do this first.
 
-### `tixFixShutdown()`
+### `quickTixShutdown()`
 
 Sends what is buffered, then removes every listener and restores patched browser methods.
 
 ## Tickets
 
-These methods reject with a `TixFixError` when something goes wrong, so your interface can respond.
+These methods reject with a `QuickTixError` when something goes wrong, so your interface can respond.
 
-| Method                                  | Result                                                                      |
-| --------------------------------------- | --------------------------------------------------------------------------- |
-| `tixFixSubmitTicket(input)`             | The new ticket.                                                             |
-| `tixFixListTickets(filter?)`            | One page of tickets, newest first.                                          |
-| `tixFixGetTicket(ticketId)`             | The ticket with comments and attachments. Staff also get history and trail. |
-| `tixFixUpdateTicket(ticketId, changes)` | The updated ticket. Users may only close or reopen their own.               |
-| `tixFixAddComment(ticketId, input)`     | The new comment.                                                            |
-| `tixFixAddAttachment(ticketId, input)`  | The new attachment record.                                                  |
+| Method                                    | Result                                                                      |
+| ----------------------------------------- | --------------------------------------------------------------------------- |
+| `quickTixSubmitTicket(input)`             | The new ticket.                                                             |
+| `quickTixListTickets(filter?)`            | One page of tickets, newest first.                                          |
+| `quickTixGetTicket(ticketId)`             | The ticket with comments and attachments. Staff also get history and trail. |
+| `quickTixUpdateTicket(ticketId, changes)` | The updated ticket. Users may only close or reopen their own.               |
+| `quickTixAddComment(ticketId, input)`     | The new comment.                                                            |
+| `quickTixAddAttachment(ticketId, input)`  | The new attachment record.                                                  |
 
 "Staff" means a caller whose role is `support` or `developer`. [Server core](server-core.md#roles) lists what each role may do.
 
 ### Page through tickets
 
 ```ts
-import type { TixFixTicketPage } from "tixfix";
+import type { QuickTixTicketPage } from "quicktix";
 
-import { tixFixClient } from "./tixfix-client";
+import { quickTixClient } from "./quicktix-client";
 
 export async function loadAllTickets() {
-  const tickets: TixFixTicketPage["tickets"] = [];
+  const tickets: QuickTixTicketPage["tickets"] = [];
   let cursor: string | undefined;
   do {
-    const page = await tixFixClient.tixFixListTickets({
+    const page = await quickTixClient.quickTixListTickets({
       pageSize: 50,
       ...(cursor && { cursor }),
     });
@@ -157,12 +161,12 @@ Filters are `statuses`, `assigneeId`, `tag` and `reporterUserId`. The last one o
 Upload the file with your own code first, then record where it is.
 
 ```ts
-import { tixFixClient } from "./tixfix-client";
+import { quickTixClient } from "./quicktix-client";
 import { uploadToYourStorage } from "./your-uploads";
 
 export async function attachFile(ticketId: string, file: File) {
   const url = await uploadToYourStorage(file);
-  return tixFixClient.tixFixAddAttachment(ticketId, {
+  return quickTixClient.quickTixAddAttachment(ticketId, {
     fileName: file.name,
     contentType: file.type || "application/octet-stream",
     sizeBytes: file.size,
@@ -192,29 +196,29 @@ Check `code`, not `message`. Messages may change between versions.
 Cookies are sent automatically on the same origin. If your app uses tokens, add a header:
 
 ```ts
-import { createTixFixClient } from "tixfix/client";
+import { createQuickTixClient } from "quicktix/client";
 
 import { getAccessToken } from "./your-auth";
 
-export const tixFixClient = createTixFixClient({
+export const quickTixClient = createQuickTixClient({
   getHeaders: async () => ({
     authorization: `Bearer ${await getAccessToken()}`,
   }),
 });
 ```
 
-When the page closes, TixFix normally hands the last events to `navigator.sendBeacon`. Beacons cannot carry headers, so with `getHeaders` set it uses a `keepalive` request instead.
+When the page closes, QuickTix normally hands the last events to `navigator.sendBeacon`. Beacons cannot carry headers, so with `getHeaders` set it uses a `keepalive` request instead.
 
 ## Replace the transport
 
-Provide `transport` to send requests in another way, for example to another origin with cookies. Return the status and parsed JSON body. Reject only when the network fails, because TixFix then keeps the events and tries again.
+Provide `transport` to send requests in another way, for example to another origin with cookies. Return the status and parsed JSON body. Reject only when the network fails, because QuickTix then keeps the events and tries again.
 
 ```ts
-import { createTixFixClient } from "tixfix/client";
+import { createQuickTixClient } from "quicktix/client";
 
-const API_URL = "https://api.example.com/tixfix";
+const API_URL = "https://api.example.com/quicktix";
 
-export const tixFixClient = createTixFixClient({
+export const quickTixClient = createQuickTixClient({
   endpoint: API_URL,
   transport: async ({ method, path, headers, body, isPageClosing }) => {
     const response = await fetch(API_URL + path, {
@@ -232,16 +236,16 @@ export const tixFixClient = createTixFixClient({
 });
 ```
 
-A cross-origin setup also needs CORS headers on your server. Allow the `content-type` and `x-tixfix-anonymous-id` headers.
+A cross-origin setup also needs CORS headers on your server. Allow the `content-type` and `x-quicktix-anonymous-id` headers.
 
 ## Redact events
 
 The built-in redaction runs first. Your hook then receives each event and returns it, returns a changed copy, or returns `null` to drop it.
 
 ```ts
-import { createTixFixClient } from "tixfix/client";
+import { createQuickTixClient } from "quicktix/client";
 
-export const tixFixClient = createTixFixClient({
+export const quickTixClient = createQuickTixClient({
   redact: (event) => {
     if (event.name.startsWith("/admin")) return null;
     return event;

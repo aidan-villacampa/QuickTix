@@ -1,15 +1,15 @@
 {
-  "name": "tixfix",
+  "name": "quicktix",
   "version": "0.1.0",
   "description": "Headless ticket and support library: per-user activity logging and developer tickets, stored in your own database. No GUI included.",
   "author": "Aidan Villacampa",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aidan-villacampa/tixfix.git"
+    "url": "git+https://github.com/aidan-villacampa/quicktix.git"
   },
-  "homepage": "https://github.com/aidan-villacampa/tixfix#readme",
-  "bugs": "https://github.com/aidan-villacampa/tixfix/issues",
+  "homepage": "https://github.com/aidan-villacampa/quicktix#readme",
+  "bugs": "https://github.com/aidan-villacampa/quicktix/issues",
   "type": "module",
   "sideEffects": false,
   "keywords": [

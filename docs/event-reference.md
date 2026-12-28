@@ -1,6 +1,6 @@
 # Event reference
 
-TixFix uses the word "event" for two things: **hooks** that your server code subscribes to, and **log events** that make up a user's activity log.
+QuickTix uses the word "event" for two things: **hooks** that your server code subscribes to, and **log events** that make up a user's activity log.
 
 ## Server hooks
 
@@ -8,9 +8,9 @@ Use hooks to send emails, post to chat or start a workflow.
 
 ```ts
 import { sendEmail } from "./your-email";
-import { tixFixServer } from "./tixfix-server";
+import { quickTixServer } from "./quicktix-server";
 
-const unsubscribe = tixFixServer.tixFixOn(
+const unsubscribe = quickTixServer.quickTixOn(
   "ticketCommentAdded",
   async ({ ticket, comment }) => {
     const isForReporter =
@@ -36,7 +36,7 @@ export { unsubscribe };
 ### How listeners run
 
 - They run after the data is saved. A failing listener cannot undo the change.
-- TixFix waits for them before it answers the request, because serverless platforms stop work once a response is sent. Put slow work in a queue.
+- QuickTix waits for them before it answers the request, because serverless platforms stop work once a response is sent. Put slow work in a queue.
 - A failure goes to `onInternalError`. Other listeners still run, and the caller is not told.
 - Hooks fire only in the process that made the change.
 - `ticket` is the full record, including fields users may not see. Check `comment.visibility` before you notify a user.
@@ -45,13 +45,13 @@ export { unsubscribe };
 
 | Kind           | Recorded by                     | `name`                        | `data`                                       |
 | -------------- | ------------------------------- | ----------------------------- | -------------------------------------------- |
-| `custom`       | `tixFixLogEvent`                | Your event name               | Your data                                    |
+| `custom`       | `quickTixLogEvent`              | Your event name               | Your data                                    |
 | `error`        | Uncaught and reported errors    | The error's name              | `message`, `stack`                           |
 | `network`      | Failed requests                 | Method and URL                | `status` or `reason`, `durationMilliseconds` |
 | `navigation`   | Page changes                    | The new page                  | `from`, or `null` for the first page         |
 | `interaction`  | Clicks, changes and submissions | `click`, `change` or `submit` | `element`, its attributes and `label`        |
 | `console`      | `console.warn`, `console.error` | `warn` or `error`             | `message`                                    |
 | `environment`  | Page load                       | `environment`                 | Browser and device details                   |
-| `server_error` | `tixFixCaptureServerError`      | The error's name              | `message`, `stack`                           |
+| `server_error` | `quickTixCaptureServerError`    | The error's name              | `message`, `stack`                           |
 
-Every log event also has an `eventId`, `sessionId`, `userId`, `anonymousId` and `occurredAt`. See the [data schema](data-schema.md#tixfix_log_events).
+Every log event also has an `eventId`, `sessionId`, `userId`, `anonymousId` and `occurredAt`. See the [data schema](data-schema.md#quicktix_log_events).

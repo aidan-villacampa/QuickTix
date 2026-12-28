@@ -1,6 +1,6 @@
-export { createTixFixPrismaAdapter } from "./createTixFixPrismaAdapter";
+export { createQuickTixPrismaAdapter } from "./createQuickTixPrismaAdapter";
 export type {
-  TixFixPrismaAdapterConfig,
-  TixFixPrismaClient,
-  TixFixPrismaDelegate,
-} from "./createTixFixPrismaAdapter";
+  QuickTixPrismaAdapterConfig,
+  QuickTixPrismaClient,
+  QuickTixPrismaDelegate,
+} from "./createQuickTixPrismaAdapter";

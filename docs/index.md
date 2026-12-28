@@ -1,6 +1,6 @@
-# TixFix
+# QuickTix
 
-TixFix is a headless ticket and support library for web applications. It records what each user does, turns problems into tickets, and stores everything in your own database. You build the interface.
+QuickTix is a headless ticket and support library for web applications. It records what each user does, turns problems into tickets, and stores everything in your own database. You build the interface.
 
 ## How it fits together
 
@@ -27,9 +27,9 @@ When a ticket is created, the user's recent events are copied onto it. This copy
 ## What is left to you
 
 - All screens, including the support form and the ticket list.
-- Login and roles. TixFix asks your code who the caller is.
-- Uploading files. TixFix stores an attachment's name, type, size and URL.
+- Login and roles. QuickTix asks your code who the caller is.
+- Uploading files. QuickTix stores an attachment's name, type, size and URL.
 - Rate limiting and CORS.
 - Running the log purge on a schedule.
 
-TixFix is written by Aidan Villacampa and released under the MIT license.
+QuickTix is written by Aidan Villacampa and released under the MIT license.

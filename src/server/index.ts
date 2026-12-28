@@ -1,9 +1,9 @@
-export { createTixFixServer } from "./createTixFixServer";
-export type { TixFixServer } from "./createTixFixServer";
-export { createTixFixNodeHttpHandler } from "./createTixFixNodeHttpHandler";
-export type { TixFixNodeHttpHandler } from "./createTixFixNodeHttpHandler";
-export { TIXFIX_SYSTEM_CALLER } from "./tixFixAccess";
-export { TIXFIX_STATUS_TRANSITIONS } from "./tixFixTicketUpdates";
-export type * from "./tixFixServerTypes";
-export { TixFixError } from "../shared/TixFixError";
-export type { TixFixErrorCode } from "../shared/TixFixError";
+export { createQuickTixServer } from "./createQuickTixServer";
+export type { QuickTixServer } from "./createQuickTixServer";
+export { createQuickTixNodeHttpHandler } from "./createQuickTixNodeHttpHandler";
+export type { QuickTixNodeHttpHandler } from "./createQuickTixNodeHttpHandler";
+export { QUICKTIX_SYSTEM_CALLER } from "./quickTixAccess";
+export { QUICKTIX_STATUS_TRANSITIONS } from "./quickTixTicketUpdates";
+export type * from "./quickTixServerTypes";
+export { QuickTixError } from "../shared/QuickTixError";
+export type { QuickTixErrorCode } from "../shared/QuickTixError";

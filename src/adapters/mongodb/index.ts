@@ -1,5 +1,5 @@
 export {
-  createTixFixMongodbAdapter,
-  tixFixCreateMongodbIndexes,
-} from "./createTixFixMongodbAdapter";
-export type { TixFixMongodbAdapterConfig } from "./createTixFixMongodbAdapter";
+  createQuickTixMongodbAdapter,
+  quickTixCreateMongodbIndexes,
+} from "./createQuickTixMongodbAdapter";
+export type { QuickTixMongodbAdapterConfig } from "./createQuickTixMongodbAdapter";

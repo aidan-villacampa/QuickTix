@@ -1,7 +1,7 @@
-export { createTixFixGithubIssueSync } from "./createTixFixGithubIssueSync";
+export { createQuickTixGithubIssueSync } from "./createQuickTixGithubIssueSync";
 export type {
-  TixFixGithubIssueContent,
-  TixFixGithubIssueSync,
-  TixFixGithubIssueSyncConfig,
-} from "./createTixFixGithubIssueSync";
-export { tixFixFormatGithubIssue } from "./tixFixFormatGithubIssue";
+  QuickTixGithubIssueContent,
+  QuickTixGithubIssueSync,
+  QuickTixGithubIssueSyncConfig,
+} from "./createQuickTixGithubIssueSync";
+export { quickTixFormatGithubIssue } from "./quickTixFormatGithubIssue";

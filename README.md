@@ -1,8 +1,8 @@
-# TixFix
+# QuickTix
 
-TixFix is a headless ticket and support library for web applications, written in TypeScript.
+QuickTix is a headless ticket and support library for web applications, written in TypeScript.
 
-It records what each user does, turns problems into tickets, and attaches the user's recent activity to every ticket so a developer can see what led up to it. Everything is stored in your own database. TixFix ships no interface: you build the screens, and it supplies the tools behind them.
+It records what each user does, turns problems into tickets, and attaches the user's recent activity to every ticket so a developer can see what led up to it. Everything is stored in your own database. QuickTix ships no interface: you build the screens, and it supplies the tools behind them.
 
 ## What you get
 
@@ -20,10 +20,10 @@ There are no runtime dependencies.
 ## Install
 
 ```sh
-npm install tixfix
+npm install quicktix
 ```
 
-TixFix needs Node.js 22 or later on the server.
+QuickTix needs Node.js 22 or later on the server.
 
 ## Set up the server
 
@@ -33,15 +33,18 @@ Apply [`schema/postgres.sql`](schema/postgres.sql) to your database, then create
 import { createServer } from "node:http";
 
 import { Pool } from "pg";
-import { createTixFixPostgresAdapter } from "tixfix/adapters/postgres";
-import { createTixFixNodeHttpHandler, createTixFixServer } from "tixfix/server";
+import { createQuickTixPostgresAdapter } from "quicktix/adapters/postgres";
+import {
+  createQuickTixNodeHttpHandler,
+  createQuickTixServer,
+} from "quicktix/server";
 
 import { findSessionUser } from "./your-auth";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-export const tixFixServer = createTixFixServer({
-  storage: createTixFixPostgresAdapter({ pool }),
+export const quickTixServer = createQuickTixServer({
+  storage: createQuickTixPostgresAdapter({ pool }),
   resolveCaller: async (request) => {
     const user = await findSessionUser(request.headers.get("cookie"));
     if (!user) return null;
@@ -49,11 +52,11 @@ export const tixFixServer = createTixFixServer({
   },
 });
 
-const handleTixFixRequest = createTixFixNodeHttpHandler(tixFixServer);
+const handleQuickTixRequest = createQuickTixNodeHttpHandler(quickTixServer);
 
 createServer((request, response) => {
-  if (request.url?.startsWith("/api/tixfix/")) {
-    void handleTixFixRequest(request, response);
+  if (request.url?.startsWith("/api/quicktix/")) {
+    void handleQuickTixRequest(request, response);
     return;
   }
   response.end("Your app");
@@ -63,40 +66,42 @@ createServer((request, response) => {
 ## Set up the browser
 
 ```ts
-import { createTixFixClient } from "tixfix/client";
+import { createQuickTixClient } from "quicktix/client";
 
-export const tixFixClient = createTixFixClient({ endpoint: "/api/tixfix" });
+export const quickTixClient = createQuickTixClient({
+  endpoint: "/api/quicktix",
+});
 
 // After login
-await tixFixClient.tixFixIdentifyUser("user_123");
+await quickTixClient.quickTixIdentifyUser("user_123");
 
 // Anywhere in your app
-tixFixClient.tixFixLogEvent("checkout_started", { cartSize: 3 });
+quickTixClient.quickTixLogEvent("checkout_started", { cartSize: 3 });
 
 // From your own support form
-await tixFixClient.tixFixSubmitTicket({
+await quickTixClient.quickTixSubmitTicket({
   title: "I cannot pay",
   description: "The pay button does nothing.",
 });
 
 // On logout
-await tixFixClient.tixFixResetIdentity();
+await quickTixClient.quickTixResetIdentity();
 ```
 
 Uncaught browser errors now open tickets without further code.
 
 ## Entry points
 
-| Import                       | Runs in         | Contains                                  |
-| ---------------------------- | --------------- | ----------------------------------------- |
-| `tixfix/client`              | Browser         | `createTixFixClient`                      |
-| `tixfix/server`              | Server          | `createTixFixServer`, the Node.js bridge  |
-| `tixfix/adapters/*`          | Server          | One storage adapter per database          |
-| `tixfix/integrations/github` | Server          | `createTixFixGithubIssueSync`             |
-| `tixfix`                     | Both            | Shared types, constants and `TixFixError` |
-| `tixfix/schema/*`            | Migration tools | SQL files and the Prisma models           |
+| Import                         | Runs in         | Contains                                    |
+| ------------------------------ | --------------- | ------------------------------------------- |
+| `quicktix/client`              | Browser         | `createQuickTixClient`                      |
+| `quicktix/server`              | Server          | `createQuickTixServer`, the Node.js bridge  |
+| `quicktix/adapters/*`          | Server          | One storage adapter per database            |
+| `quicktix/integrations/github` | Server          | `createQuickTixGithubIssueSync`             |
+| `quicktix`                     | Both            | Shared types, constants and `QuickTixError` |
+| `quicktix/schema/*`            | Migration tools | SQL files and the Prisma models             |
 
-Every method starts with `tixFix`, every type with `TixFix`, every table with `tixfix_` and every header with `x-tixfix-`. TixFix adds nothing to `window`.
+Every method starts with `quickTix`, every type with `QuickTix`, every table with `quicktix_` and every header with `x-quicktix-`. QuickTix adds nothing to `window`.
 
 ## Documentation
 
@@ -130,7 +135,7 @@ Open <http://127.0.0.1:4180>. The example is a plain Node.js server and one HTML
 | `npm run verify`     | Checks formatting, lint, types and tests, and builds |
 | `npm run docs:build` | Builds the documentation site                        |
 
-The PostgreSQL adapter is tested against an in-process PostgreSQL engine. To test against live databases, set `TIXFIX_TEST_POSTGRES_URL`, `TIXFIX_TEST_MYSQL_URL` or `TIXFIX_TEST_MONGODB_URL`. Use empty throwaway databases, because the tests delete data.
+The PostgreSQL adapter is tested against an in-process PostgreSQL engine. To test against live databases, set `QUICKTIX_TEST_POSTGRES_URL`, `QUICKTIX_TEST_MYSQL_URL` or `QUICKTIX_TEST_MONGODB_URL`. Use empty throwaway databases, because the tests delete data.
 
 ## Author
 

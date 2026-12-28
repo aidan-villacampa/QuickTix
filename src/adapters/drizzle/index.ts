@@ -1,6 +1,6 @@
-export { createTixFixDrizzleAdapter } from "./createTixFixDrizzleAdapter";
+export { createQuickTixDrizzleAdapter } from "./createQuickTixDrizzleAdapter";
 export type {
-  TixFixDrizzleAdapterConfig,
-  TixFixDrizzleDatabase,
-} from "./createTixFixDrizzleAdapter";
-export * from "./tixFixDrizzleTables";
+  QuickTixDrizzleAdapterConfig,
+  QuickTixDrizzleDatabase,
+} from "./createQuickTixDrizzleAdapter";
+export * from "./quickTixDrizzleTables";

@@ -1,8 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 
-import { createTixFixMemoryAdapter } from "tixfix/adapters/memory";
-import { createTixFixNodeHttpHandler, createTixFixServer } from "tixfix/server";
+import { createQuickTixMemoryAdapter } from "quicktix/adapters/memory";
+import {
+  createQuickTixNodeHttpHandler,
+  createQuickTixServer,
+} from "quicktix/server";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT ?? 4180);
@@ -16,38 +19,38 @@ const DEMO_USERS = new Map([
 
 const PAGE_FILE = new URL("./index.html", import.meta.url);
 const LIBRARY_DIRECTORY = new URL("../../dist/", import.meta.url);
-const LIBRARY_FILE_PATTERN = /^\/tixfix\/([\w-]+\.js)$/;
+const LIBRARY_FILE_PATTERN = /^\/quicktix\/([\w-]+\.js)$/;
 
-const tixFixServer = createTixFixServer({
-  storage: createTixFixMemoryAdapter(),
+const quickTixServer = createQuickTixServer({
+  storage: createQuickTixMemoryAdapter(),
   resolveCaller: (request) => findUser(request.headers.get("cookie")),
 });
-const handleTixFixRequest = createTixFixNodeHttpHandler(tixFixServer);
+const handleQuickTixRequest = createQuickTixNodeHttpHandler(quickTixServer);
 
-tixFixServer.tixFixOn("ticketCreated", ({ ticket }) => {
+quickTixServer.quickTixOn("ticketCreated", ({ ticket }) => {
   console.log(`Ticket created: ${ticket.title}`);
 });
-tixFixServer.tixFixOn("ticketRecurred", ({ ticket }) => {
+quickTixServer.quickTixOn("ticketRecurred", ({ ticket }) => {
   console.log(`Seen ${ticket.occurrenceCount} times: ${ticket.title}`);
 });
 
 createServer((request, response) => {
   route(request, response).catch(async (error) => {
     const user = findUser(request.headers.cookie);
-    await tixFixServer.tixFixCaptureServerError(error, {
+    await quickTixServer.quickTixCaptureServerError(error, {
       userId: user?.userId,
       environment: { route: request.url ?? "" },
     });
     send(response, 500, "text/plain", "Something went wrong");
   });
 }).listen(PORT, HOST, () => {
-  console.log(`TixFix example: http://${HOST}:${PORT}`);
+  console.log(`QuickTix example: http://${HOST}:${PORT}`);
 });
 
 async function route(request, response) {
   const { pathname } = new URL(request.url ?? "/", `http://${HOST}`);
-  if (pathname.startsWith("/api/tixfix/")) {
-    return handleTixFixRequest(request, response);
+  if (pathname.startsWith("/api/quicktix/")) {
+    return handleQuickTixRequest(request, response);
   }
   if (pathname === "/") {
     return send(response, 200, "text/html", await readFile(PAGE_FILE));

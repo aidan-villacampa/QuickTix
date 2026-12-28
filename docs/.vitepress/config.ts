@@ -1,7 +1,7 @@
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
-  title: "TixFix",
+  title: "QuickTix",
   description: "A headless ticket and support library for web applications",
   cleanUrls: true,
   themeConfig: {

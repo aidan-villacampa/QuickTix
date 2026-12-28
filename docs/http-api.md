@@ -1,12 +1,12 @@
 # HTTP API
 
-The client SDK uses these routes. You can also call them from a mobile app or another language. Paths are relative to `basePath`, which is `/api/tixfix` by default.
+The client SDK uses these routes. You can also call them from a mobile app or another language. Paths are relative to `basePath`, which is `/api/quicktix` by default.
 
 ## Requests
 
-- Send your app's usual session cookie or token. TixFix passes the request to `resolveCaller`.
+- Send your app's usual session cookie or token. QuickTix passes the request to `resolveCaller`.
 - Send `content-type: application/json` with every `POST` and `PATCH`. Other types are refused, which also blocks cross-site form posts.
-- Send `x-tixfix-anonymous-id` for logged-out visitors. Use a long random value, such as a UUID, and keep it private: whoever knows it can read that visitor's tickets.
+- Send `x-quicktix-anonymous-id` for logged-out visitors. Use a long random value, such as a UUID, and keep it private: whoever knows it can read that visitor's tickets.
 - Bodies can be up to 1 MB.
 
 | Method  | Path                             | Body                      | Success                         |
@@ -39,7 +39,7 @@ The client SDK uses these routes. You can also call them from a mobile app or an
 }
 ```
 
-A request holds up to 200 events. Give each a unique `eventId`: an ID that is already stored is ignored, so retries are safe. `sentAt` is the sender's clock, which TixFix uses to correct devices set to the wrong time.
+A request holds up to 200 events. Give each a unique `eventId`: an ID that is already stored is ignored, so retries are safe. `sentAt` is the sender's clock, which QuickTix uses to correct devices set to the wrong time.
 
 ## Error reports
 
@@ -61,7 +61,7 @@ Send log events first, so that they are in the trail when the ticket is created.
 `GET /tickets` accepts `status`, `assigneeId`, `tag`, `reporterUserId`, `pageSize` and `cursor` as query parameters. Repeat `status` to match several:
 
 ```text
-/api/tixfix/tickets?status=open&status=reopened&pageSize=50
+/api/quicktix/tickets?status=open&status=reopened&pageSize=50
 ```
 
 ## Ticket input

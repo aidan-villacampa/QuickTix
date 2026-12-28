@@ -5,7 +5,7 @@ Works with MySQL 8 through the promise version of [`mysql2`](https://sidorares.g
 ## 1. Create the tables
 
 ```sh
-mysql --user=you --password your_database < node_modules/tixfix/schema/mysql.sql
+mysql --user=you --password your_database < node_modules/quicktix/schema/mysql.sql
 ```
 
 The file is safe to run more than once.
@@ -14,11 +14,11 @@ The file is safe to run more than once.
 
 ```ts
 import { createPool } from "mysql2/promise";
-import { createTixFixMysqlAdapter } from "tixfix/adapters/mysql";
+import { createQuickTixMysqlAdapter } from "quicktix/adapters/mysql";
 
 const pool = createPool({ uri: process.env.DATABASE_URL ?? "" });
 
-export const storage = createTixFixMysqlAdapter({ pool });
+export const storage = createQuickTixMysqlAdapter({ pool });
 ```
 
 Import from `mysql2/promise`, not `mysql2`. The callback version does not work.

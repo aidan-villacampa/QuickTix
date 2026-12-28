@@ -5,7 +5,7 @@ Works with PostgreSQL 13 and later through the [`pg`](https://node-postgres.com)
 ## 1. Create the tables
 
 ```sh
-psql "$DATABASE_URL" -f node_modules/tixfix/schema/postgres.sql
+psql "$DATABASE_URL" -f node_modules/quicktix/schema/postgres.sql
 ```
 
 The file is safe to run more than once. You can also copy it into your migrations folder.
@@ -14,18 +14,18 @@ The file is safe to run more than once. You can also copy it into your migration
 
 ```ts
 import { Pool } from "pg";
-import { createTixFixPostgresAdapter } from "tixfix/adapters/postgres";
+import { createQuickTixPostgresAdapter } from "quicktix/adapters/postgres";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-export const storage = createTixFixPostgresAdapter({ pool });
+export const storage = createQuickTixPostgresAdapter({ pool });
 ```
 
-Pass `storage` to `createTixFixServer`. Use your app's existing pool if it has one.
+Pass `storage` to `createQuickTixServer`. Use your app's existing pool if it has one.
 
 ## Permissions
 
-The database user needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the `tixfix_` tables. It does not need to own them.
+The database user needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the `quicktix_` tables. It does not need to own them.
 
 ## Other drivers
 

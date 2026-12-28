@@ -1,1 +1,1 @@
-export { createTixFixMemoryAdapter } from "./createTixFixMemoryAdapter";
+export { createQuickTixMemoryAdapter } from "./createQuickTixMemoryAdapter";

@@ -8,11 +8,11 @@ Run this once per deployment, before the app takes traffic. It is safe to repeat
 
 ```ts
 import { MongoClient } from "mongodb";
-import { tixFixCreateMongodbIndexes } from "tixfix/adapters/mongodb";
+import { quickTixCreateMongodbIndexes } from "quicktix/adapters/mongodb";
 
 const mongoClient = new MongoClient(process.env.MONGODB_URL ?? "");
 
-await tixFixCreateMongodbIndexes(mongoClient.db("your_app"));
+await quickTixCreateMongodbIndexes(mongoClient.db("your_app"));
 await mongoClient.close();
 ```
 
@@ -24,11 +24,11 @@ Grouping relies on a unique index. Without it, identical errors that arrive toge
 
 ```ts
 import { MongoClient } from "mongodb";
-import { createTixFixMongodbAdapter } from "tixfix/adapters/mongodb";
+import { createQuickTixMongodbAdapter } from "quicktix/adapters/mongodb";
 
 const mongoClient = new MongoClient(process.env.MONGODB_URL ?? "");
 
-export const storage = createTixFixMongodbAdapter({
+export const storage = createQuickTixMongodbAdapter({
   database: mongoClient.db("your_app"),
 });
 ```

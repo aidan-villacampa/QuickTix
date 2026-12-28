@@ -1,5 +1,5 @@
-export { createTixFixMysqlAdapter } from "./createTixFixMysqlAdapter";
+export { createQuickTixMysqlAdapter } from "./createQuickTixMysqlAdapter";
 export type {
-  TixFixMysqlAdapterConfig,
-  TixFixMysqlPool,
-} from "./createTixFixMysqlAdapter";
+  QuickTixMysqlAdapterConfig,
+  QuickTixMysqlPool,
+} from "./createQuickTixMysqlAdapter";
