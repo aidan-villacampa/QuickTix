@@ -139,6 +139,7 @@ export async function quickTixRespondToRequest(
     const url = new URL(request.url);
     const segments = readRouteSegments(context.basePath, url.pathname);
     const route = findRoute(request.method, segments);
+    await assertAdmitted(context, request);
     const body =
       route.method === "GET" ? {} : await quickTixReadJsonBody(request);
     const caller = await identifyCaller(context, request, body);
@@ -148,6 +149,14 @@ export async function quickTixRespondToRequest(
   } catch (error) {
     return quickTixErrorResponse(context, error);
   }
+}
+
+async function assertAdmitted(
+  context: QuickTixServerContext,
+  request: Request,
+): Promise<void> {
+  if (await context.admitRequest(request)) return;
+  throw new QuickTixError("rate_limited", "Too many requests; try again later");
 }
 
 export function quickTixJsonResponse(

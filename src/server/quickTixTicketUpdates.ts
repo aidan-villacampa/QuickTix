@@ -48,7 +48,10 @@ export async function quickTixApplyTicketChanges(
   ticketId: string,
   requestedChanges: unknown,
 ): Promise<QuickTixTicket | QuickTixTicketUserView> {
-  const requested = quickTixValidateTicketChanges(requestedChanges);
+  const requested = quickTixValidateTicketChanges(
+    requestedChanges,
+    context.redactText,
+  );
   const ticket = await quickTixRequireVisibleTicket(context, caller, ticketId);
   quickTixAssertMayChangeTicket(caller, requested);
   const changes = selectActualChanges(ticket, requested);
@@ -79,7 +82,10 @@ export async function quickTixAppendComment(
   ticketId: string,
   input: unknown,
 ): Promise<QuickTixTicketComment> {
-  const { body, visibility } = quickTixValidateCommentInput(input);
+  const { body, visibility } = quickTixValidateCommentInput(
+    input,
+    context.redactText,
+  );
   const ticket = await quickTixRequireVisibleTicket(context, caller, ticketId);
   if (visibility === "internal" && !quickTixIsStaff(caller)) {
     throw new QuickTixError("forbidden", "Users may not write internal notes");
@@ -105,7 +111,7 @@ export async function quickTixAppendAttachment(
   ticketId: string,
   input: unknown,
 ): Promise<QuickTixTicketAttachment> {
-  const metadata = quickTixValidateAttachmentInput(input);
+  const metadata = quickTixValidateAttachmentInput(input, context.redactText);
   const ticket = await quickTixRequireVisibleTicket(context, caller, ticketId);
   const attachment: QuickTixTicketAttachment = {
     ...metadata,

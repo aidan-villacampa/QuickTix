@@ -19,6 +19,10 @@ export function quickTixIsStaff(caller: QuickTixCaller): boolean {
   return caller.role !== "user";
 }
 
+export function quickTixIsIdentified(caller: QuickTixCaller): boolean {
+  return caller.userId !== null || caller.anonymousId !== null;
+}
+
 export async function quickTixResolveUserScope(
   context: QuickTixServerContext,
   userId: string,

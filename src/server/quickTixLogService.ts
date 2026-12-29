@@ -12,7 +12,10 @@ import type {
   QuickTixLogEvent,
   QuickTixLogEventInput,
 } from "../shared/quickTixTypes";
-import { quickTixResolveCallerScope } from "./quickTixAccess";
+import {
+  quickTixIsIdentified,
+  quickTixResolveCallerScope,
+} from "./quickTixAccess";
 import type { QuickTixServerContext } from "./quickTixServerContext";
 import type { QuickTixCaller } from "./quickTixServerTypes";
 import {
@@ -56,8 +59,7 @@ export async function quickTixReadLookbackTrail(
   caller: QuickTixCaller,
 ): Promise<QuickTixLogEvent[]> {
   const { maxEvents, maxAgeMinutes } = context.lookback;
-  const isUnidentified = caller.userId === null && caller.anonymousId === null;
-  if (maxEvents === 0 || isUnidentified) return [];
+  if (maxEvents === 0 || !quickTixIsIdentified(caller)) return [];
   const oldest =
     context.clock().getTime() -
     maxAgeMinutes * QUICKTIX_MILLISECONDS_PER_MINUTE;
@@ -82,7 +84,7 @@ export async function quickTixDeleteExpiredLogEvents(
 }
 
 function assertIdentified(caller: QuickTixCaller): void {
-  if (caller.userId !== null || caller.anonymousId !== null) return;
+  if (quickTixIsIdentified(caller)) return;
   throw new QuickTixError(
     "invalid_input",
     "Log events need a user ID or an anonymous ID",

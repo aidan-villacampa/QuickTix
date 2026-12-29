@@ -4,6 +4,7 @@ import type {
   QuickTixErrorDetails,
   QuickTixErrorReportResult,
 } from "../shared/quickTixTypes";
+import { quickTixIsIdentified } from "./quickTixAccess";
 import { quickTixStoreLogEvents } from "./quickTixLogService";
 import type { QuickTixServerContext } from "./quickTixServerContext";
 import type {
@@ -26,12 +27,12 @@ export async function quickTixReceiveClientError(
   report: unknown,
 ): Promise<QuickTixErrorReportResult> {
   const { error, environment } = quickTixRequireRecord(report, "error report");
-  const details = quickTixValidateErrorDetails(error);
+  const details = quickTixValidateErrorDetails(error, context.redactText);
   if (!context.triggers.clientError) return NO_TICKET;
   return quickTixOpenOrGroupErrorTicket(context, caller, {
     origin: "client_error",
     error: details,
-    environment: quickTixValidateEnvironment(environment),
+    environment: quickTixValidateEnvironment(environment, context.redactText),
   });
 }
 
@@ -50,13 +51,19 @@ export async function quickTixReceiveServerError(
       anonymousId: errorContext.anonymousId ?? null,
       role: "user",
     };
-    const error = quickTixRedactErrorDetails(quickTixToErrorDetails(thrown));
+    const error = quickTixRedactErrorDetails(
+      quickTixToErrorDetails(thrown),
+      context.redactText,
+    );
     await logServerError(context, caller, error);
     if (!context.triggers.serverError) return NO_TICKET;
     return await quickTixOpenOrGroupErrorTicket(context, caller, {
       origin: "server_error",
       error,
-      environment: quickTixValidateEnvironment(errorContext.environment),
+      environment: quickTixValidateEnvironment(
+        errorContext.environment,
+        context.redactText,
+      ),
     });
   } catch (failure) {
     context.reportInternalError(failure);
@@ -69,7 +76,7 @@ async function logServerError(
   caller: QuickTixCaller,
   error: QuickTixErrorDetails,
 ): Promise<void> {
-  if (caller.userId === null && caller.anonymousId === null) return;
+  if (!quickTixIsIdentified(caller)) return;
   await quickTixStoreLogEvents(context, caller, [
     {
       eventId: quickTixCreateIdentifier(),
