@@ -6,9 +6,11 @@ import {
   QUICKTIX_DEFAULT_RETENTION_LOG_DAYS,
 } from "../shared/quickTixConstants";
 import { QuickTixError } from "../shared/QuickTixError";
+import { quickTixRedactText } from "../shared/quickTixRedaction";
 import type {
   QuickTixInternalErrorListener,
   QuickTixRedactHook,
+  QuickTixTextRedactor,
 } from "../shared/quickTixTypes";
 import {
   createQuickTixEventHooks,
@@ -22,6 +24,7 @@ export interface QuickTixServerContext {
   storage: QuickTixStorageAdapter;
   hooks: QuickTixEventHooks;
   resolveCaller: QuickTixServerConfig["resolveCaller"];
+  admitRequest: NonNullable<QuickTixServerConfig["admitRequest"]>;
   basePath: string;
   triggers: {
     userSubmitted: boolean;
@@ -31,6 +34,8 @@ export interface QuickTixServerContext {
   lookback: { maxEvents: number; maxAgeMinutes: number };
   retentionLogDays: number | null;
   redact: QuickTixRedactHook;
+  /** The built-in redaction, followed by the host's own. */
+  redactText: QuickTixTextRedactor;
   reportInternalError: QuickTixInternalErrorListener;
   clock: () => Date;
 }
@@ -43,6 +48,7 @@ export function createQuickTixServerContext(
     storage: quickTixGuardStorage(config.storage),
     hooks: createQuickTixEventHooks(reportInternalError),
     resolveCaller: config.resolveCaller,
+    admitRequest: config.admitRequest ?? (() => true),
     basePath: resolveBasePath(config.basePath),
     triggers: {
       userSubmitted: true,
@@ -53,9 +59,17 @@ export function createQuickTixServerContext(
     lookback: resolveLookback(config.lookback),
     retentionLogDays: resolveRetention(config.retention),
     redact: config.redact ?? ((event) => event),
+    redactText: composeTextRedaction(config.redactText),
     reportInternalError,
     clock: config.clock ?? (() => new Date()),
   };
+}
+
+function composeTextRedaction(
+  redactFurther: QuickTixServerConfig["redactText"],
+): QuickTixTextRedactor {
+  if (!redactFurther) return quickTixRedactText;
+  return (text) => redactFurther(quickTixRedactText(text));
 }
 
 function logInternalError(error: unknown): void {

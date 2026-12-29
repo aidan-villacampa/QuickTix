@@ -1,6 +1,6 @@
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createQuickTixMemoryAdapter } from "../../src/adapters/memory";
 import {
@@ -234,6 +234,68 @@ describe("quickTixHandleRequest", () => {
     expect(result.status).toBe(status);
     expect(result.payload).toHaveProperty("error.code");
     expect(onInternalError).not.toHaveBeenCalled();
+  });
+
+  it("redacts secrets in raw error reports before storing them", async () => {
+    const { server, storage } = createTestServer({ resolveCaller });
+    const reports = [
+      { name: "token=s3cr3t", message: "synthetic", stack: null },
+      { name: "token", message: "s3cr3t", stack: null },
+      {
+        name: "Error",
+        message: "password: s3cr3t",
+        stack: "at pay (?secret=s3cr3t)",
+      },
+    ];
+    for (const error of reports) {
+      const { status } = await send(
+        server,
+        buildRequest("POST", "/error-reports", { body: { error } }),
+      );
+      expect(status).toBe(202);
+    }
+    const stored = await storage.quickTixListTickets({ limit: 10 });
+    expect(stored).toHaveLength(reports.length);
+    expect(JSON.stringify(stored)).not.toContain("s3cr3t");
+  });
+
+  it("refuses a ticket without any identity", async () => {
+    const { server } = createTestServer({ resolveCaller });
+    const { status, payload } = await send(
+      server,
+      buildRequest("POST", "/tickets", { body: TICKET_INPUT }),
+    );
+    expect([status, payload]).toMatchObject([
+      400,
+      { error: { code: "invalid_input" } },
+    ]);
+  });
+
+  it("asks the host before it reads a body or identifies the caller", async () => {
+    const identify = vi.fn(resolveCaller);
+    const admitRequest = vi.fn<(request: Request) => boolean>(
+      (request) => request.headers.get("x-test-user") !== "user:mallory",
+    );
+    const { server, storage } = createTestServer({
+      resolveCaller: identify,
+      admitRequest,
+    });
+    const submitAs = (user: string) => {
+      const request = buildRequest("POST", "/tickets", {
+        user,
+        body: TICKET_INPUT,
+      });
+      return send(server, request).then((result) => ({ ...result, request }));
+    };
+    const refused = await submitAs("user:mallory");
+    expect(refused).toMatchObject({
+      status: 429,
+      payload: { error: { code: "rate_limited" } },
+    });
+    expect(refused.request.bodyUsed).toBe(false);
+    expect(identify).not.toHaveBeenCalled();
+    expect(await storage.quickTixListTickets({ limit: 1 })).toEqual([]);
+    expect((await submitAs("user:alice")).status).toBe(201);
   });
 
   it("hides internal failures from the caller but reports them", async () => {

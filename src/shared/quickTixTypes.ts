@@ -225,4 +225,7 @@ export type QuickTixRedactHook = (
   event: QuickTixLogEventInput,
 ) => QuickTixLogEventInput | null;
 
+/** Receives text after the built-in redaction and returns what to store. */
+export type QuickTixTextRedactor = (text: string) => string;
+
 export type QuickTixInternalErrorListener = (error: unknown) => void;

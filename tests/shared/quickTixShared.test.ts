@@ -18,6 +18,7 @@ import {
   quickTixToJsonValue,
 } from "../../src/shared/quickTixJson";
 import {
+  quickTixRedactBoundedText,
   quickTixRedactJsonObject,
   quickTixRedactText,
 } from "../../src/shared/quickTixRedaction";
@@ -103,12 +104,39 @@ describe("redaction", () => {
     ["/reset?token=s3cr3t&next=1", "s3cr3t"],
     ['{"password":"hunter2"}', "hunter2"],
     ["jwt eyJhbGciOi.eyJzdWIi.c2lnbmF0dXJl end", "eyJzdWIi"],
+    ["url:my-token-value=s3cr3t", "s3cr3t"],
+    ["a=1&api_key=s3cr3t&secret=s3cr3t", "s3cr3t"],
     ["card 4242 4242 4242 4242 please", "4242 4242"],
     ["card 4242-4242-4242-4242", "4242-4242"],
   ])("removes the secret from %s", (text, secret) => {
     const redacted = quickTixRedactText(text);
     expect(redacted).not.toContain(secret);
     expect(redacted).toContain(QUICKTIX_REDACTED_VALUE);
+  });
+
+  it("redacts before it truncates, and stays within the limit", () => {
+    const secret = "eyJhbGciOi.eyJzdWIi.c2lnbmF0dXJl";
+    const text = `failed ${secret}`;
+    const cutInsideSecret = "failed eyJhbGciOi.eyJz".length;
+    const redacted = quickTixRedactBoundedText(
+      text,
+      cutInsideSecret,
+      quickTixRedactText,
+    );
+    expect(redacted).toBe(`failed ${QUICKTIX_REDACTED_VALUE}`);
+    expect(
+      quickTixRedactBoundedText("token=a", "token=a".length, (value) =>
+        quickTixRedactText(value),
+      ),
+    ).toHaveLength("token=a".length);
+  });
+
+  it("handles hostile text in linear time", () => {
+    const repeats = 100_000;
+    const startedAt = performance.now();
+    quickTixRedactText("a-".repeat(repeats));
+    quickTixRedactText("token".repeat(repeats));
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
   });
 
   it("leaves ordinary text and non-card numbers alone", () => {

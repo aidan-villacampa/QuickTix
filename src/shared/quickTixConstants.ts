@@ -50,6 +50,8 @@ export const QUICKTIX_MAX_JSON_ENTRIES = 100;
 export const QUICKTIX_MAX_JSON_STRING_LENGTH = 8_000;
 export const QUICKTIX_TRUNCATED_VALUE = "[TRUNCATED]";
 export const QUICKTIX_REDACTED_VALUE = "[REDACTED]";
+/** Extra text read before truncating, so that a cut cannot hide a secret. */
+export const QUICKTIX_REDACTION_LOOKAHEAD_LENGTH = 4_000;
 
 export const QUICKTIX_MIN_CARD_DIGITS = 13;
 export const QUICKTIX_MAX_CARD_DIGITS = 19;

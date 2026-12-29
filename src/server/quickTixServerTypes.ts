@@ -6,6 +6,7 @@ import type {
   QuickTixLogEvent,
   QuickTixRedactHook,
   QuickTixRole,
+  QuickTixTextRedactor,
   QuickTixTicket,
   QuickTixTicketAttachment,
   QuickTixTicketComment,
@@ -57,6 +58,12 @@ export interface QuickTixServerConfig {
   resolveCaller: (
     request: Request,
   ) => Promise<QuickTixResolvedCaller | null> | QuickTixResolvedCaller | null;
+  /**
+   * Decides whether a request may proceed, before its body is read. Return
+   * `false` to answer with status 429. Use it for rate limits. Do not read the
+   * request's body here.
+   */
+  admitRequest?: (request: Request) => Promise<boolean> | boolean;
   /** Path the request handler is mounted at. Default `/api/quicktix`. */
   basePath?: string;
   triggers?: QuickTixTriggerConfig;
@@ -64,6 +71,11 @@ export interface QuickTixServerConfig {
   retention?: QuickTixRetentionConfig;
   /** Runs on every log event, after the built-in redaction. */
   redact?: QuickTixRedactHook;
+  /**
+   * Runs on all free text of tickets, comments, attachments and errors, after
+   * the built-in redaction. Never receives user IDs.
+   */
+  redactText?: QuickTixTextRedactor;
   /** Receives failures QuickTix contains. Default: `console.error`. */
   onInternalError?: QuickTixInternalErrorListener;
   /** Supplies the current time. Override it in tests. */

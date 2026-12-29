@@ -6,7 +6,7 @@ import {
 import { QuickTixError } from "../shared/QuickTixError";
 import { quickTixCreateFingerprint } from "../shared/quickTixFingerprint";
 import { quickTixCreateIdentifier } from "../shared/quickTixIdentifiers";
-import { quickTixCleanText } from "../shared/quickTixJson";
+import { quickTixRedactBoundedText } from "../shared/quickTixRedaction";
 import type {
   QuickTixErrorDetails,
   QuickTixErrorReportResult,
@@ -14,6 +14,7 @@ import type {
   QuickTixSubmitTicketInput,
   QuickTixTicket,
 } from "../shared/quickTixTypes";
+import { quickTixIsIdentified, quickTixIsStaff } from "./quickTixAccess";
 import { quickTixReadLookbackTrail } from "./quickTixLogService";
 import type { QuickTixServerContext } from "./quickTixServerContext";
 import type { QuickTixCaller } from "./quickTixServerTypes";
@@ -37,14 +38,24 @@ export async function quickTixSubmitUserTicket(
   if (!context.triggers.userSubmitted) {
     throw new QuickTixError("forbidden", "Ticket submission is switched off");
   }
+  assertCanOwnTicket(caller);
   const ticket = buildTicket(context, caller, {
-    ...quickTixValidateTicketInput(input),
+    ...quickTixValidateTicketInput(input, context.redactText),
     origin: "user_submitted",
     fingerprint: null,
   });
   await context.storage.quickTixInsertTicket(ticket);
   await completeNewTicket(context, caller, ticket);
   return ticket;
+}
+
+/** A ticket without an owner could never be read by whoever submitted it. */
+function assertCanOwnTicket(caller: QuickTixCaller): void {
+  if (quickTixIsStaff(caller) || quickTixIsIdentified(caller)) return;
+  throw new QuickTixError(
+    "invalid_input",
+    "A ticket needs a user ID or an anonymous ID",
+  );
 }
 
 /** Adds the error to its open ticket, or opens one when there is none. */
@@ -89,11 +100,12 @@ function buildErrorTicket(
   fingerprint: string,
 ): QuickTixTicket {
   const summary = `${error.name}: ${error.message}`;
+  // Joining the parts can form a secret that neither part showed by itself.
+  const redact = (text: string, maxLength: number) =>
+    quickTixRedactBoundedText(text, maxLength, context.redactText);
   return buildTicket(context, caller, {
-    title: quickTixCleanText(summary.slice(0, QUICKTIX_MAX_TITLE_LENGTH)),
-    description: quickTixCleanText(
-      (error.stack ?? summary).slice(0, QUICKTIX_MAX_BODY_LENGTH),
-    ),
+    title: redact(summary, QUICKTIX_MAX_TITLE_LENGTH),
+    description: redact(error.stack ?? summary, QUICKTIX_MAX_BODY_LENGTH),
     priority: "normal",
     severity: "major",
     category: null,

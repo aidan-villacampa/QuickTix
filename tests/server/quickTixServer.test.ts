@@ -105,6 +105,39 @@ describe("tickets and look-back trail", () => {
   });
 });
 
+describe("ticket ownership", () => {
+  const unidentified = { ...VISITOR, anonymousId: null };
+
+  it("rejects a ticket that nobody could read back", async () => {
+    const { server, storage } = createTestServer();
+    await expect(
+      server.quickTixCreateTicket(unidentified, TICKET_INPUT),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(await storage.quickTixListTickets({ limit: 1 })).toEqual([]);
+  });
+
+  it.each([ALICE, VISITOR])("lets %j read what they submit", async (caller) => {
+    const { server } = createTestServer();
+    const { ticketId } = await server.quickTixCreateTicket(
+      caller,
+      TICKET_INPUT,
+    );
+    const { ticket } = await server.quickTixGetTicket(caller, ticketId);
+    expect(ticket.ticketId).toBe(ticketId);
+  });
+
+  it("still accepts tickets and errors from systems", async () => {
+    const { server } = createTestServer();
+    const ticket = await server.quickTixCreateTicket(
+      QUICKTIX_SYSTEM_CALLER,
+      TICKET_INPUT,
+    );
+    expect(ticket.reporterUserId).toBeNull();
+    const report = await server.quickTixCaptureServerError(new Error("boom"));
+    expect(report.ticketId).not.toBeNull();
+  });
+});
+
 describe("access control", () => {
   it("hides other users' tickets as not found", async () => {
     const { server } = createTestServer();
@@ -336,6 +369,56 @@ describe("privacy, retention and user data", () => {
     expect(events).toMatchObject([
       { name: "x-login", data: { password: QUICKTIX_REDACTED_VALUE } },
     ]);
+  });
+
+  it("redacts free text in every ticket field, on creation and later", async () => {
+    const { server, storage } = createTestServer();
+    const secret = "token=s3cr3t";
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, {
+      title: secret,
+      description: secret,
+      category: secret,
+      tags: [secret],
+      environment: { note: secret },
+    });
+    await server.quickTixUpdateTicket(SUPPORT, ticketId, {
+      title: `Again ${secret}`,
+      category: `Again ${secret}`,
+      tags: [`again ${secret}`],
+    });
+    await server.quickTixAddComment(ALICE, ticketId, { body: secret });
+    await server.quickTixAddAttachment(ALICE, ticketId, {
+      fileName: secret,
+      contentType: "text/plain",
+      sizeBytes: 1,
+      url: "/a",
+    });
+    const details = await server.quickTixGetTicket(SUPPORT, ticketId);
+    const stored = await storage.quickTixGetTicket(ticketId);
+    expect(JSON.stringify([details, stored])).not.toContain("s3cr3t");
+  });
+
+  it("applies the host's text redaction everywhere but to identities", async () => {
+    const { server } = createTestServer({
+      redactText: (text) => text.replaceAll("alice", "[NAME]"),
+    });
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, {
+      title: "alice cannot pay",
+      description: "alice, token=s3cr3t",
+      environment: { page: "/alice" },
+    });
+    const { ticket } = await server.quickTixGetTicket(SUPPORT, ticketId);
+    expect(ticket).toMatchObject({
+      title: "[NAME] cannot pay",
+      description: `[NAME], token=${QUICKTIX_REDACTED_VALUE}`,
+      environment: { page: "/[NAME]" },
+      reporterUserId: "alice",
+    });
+    await server.quickTixCaptureServerError(new Error("alice failed"));
+    const [newest] = (await server.quickTixListTickets(SUPPORT)).tickets.filter(
+      ({ origin }) => origin === "server_error",
+    );
+    expect(newest?.title).toBe("Error: [NAME] failed");
   });
 
   it("purges expired logs and can keep them forever", async () => {

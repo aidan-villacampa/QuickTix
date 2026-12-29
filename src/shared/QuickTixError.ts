@@ -9,6 +9,7 @@ export type QuickTixErrorCode =
   | "method_not_allowed"
   | "payload_too_large"
   | "unsupported_media_type"
+  | "rate_limited"
   | "storage_failure"
   | "external_service_failure"
   | "request_failed";
@@ -22,6 +23,7 @@ const QUICKTIX_STATUS_BY_ERROR_CODE: Record<QuickTixErrorCode, number> = {
   method_not_allowed: QUICKTIX_HTTP_STATUS.methodNotAllowed,
   payload_too_large: QUICKTIX_HTTP_STATUS.payloadTooLarge,
   unsupported_media_type: QUICKTIX_HTTP_STATUS.unsupportedMediaType,
+  rate_limited: QUICKTIX_HTTP_STATUS.tooManyRequests,
   storage_failure: QUICKTIX_HTTP_STATUS.internalError,
   external_service_failure: QUICKTIX_HTTP_STATUS.badGateway,
   request_failed: QUICKTIX_HTTP_STATUS.badGateway,
