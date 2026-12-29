@@ -35,6 +35,7 @@ export function createQuickTixErrorReporter(
     log: logError,
     async report(thrown) {
       try {
+        const owner = runtime.identity.getOwner();
         const event = logError(thrown);
         if (!event) return NO_TICKET;
         const error = readErrorDetails(event);
@@ -45,6 +46,7 @@ export function createQuickTixErrorReporter(
         return await runtime.sendRequest<QuickTixErrorReportResult>({
           method: "POST",
           path: `/${QUICKTIX_ROUTE_ERROR_REPORTS}`,
+          owner,
           body: { error, environment: runtime.readEnvironment() },
         });
       } catch (failure) {

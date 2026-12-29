@@ -59,14 +59,9 @@ export function createQuickTixClientRuntime(
   const sendRequest = createQuickTixRequestSender(
     config.transport ??
       createQuickTixFetchTransport(endpoint, config.getHeaders),
-    identity.getAnonymousId,
-  );
-  const buffer = createBuffer(
-    config,
     identity,
-    sendRequest,
-    reportInternalError,
   );
+  const buffer = createBuffer(config, sendRequest, reportInternalError);
   return {
     endpoint,
     identity,
@@ -77,7 +72,7 @@ export function createQuickTixClientRuntime(
       // Rendering on a server has no user whose activity could be logged.
       if (typeof window === "undefined") return null;
       const event = buildEvent(config, identity, { kind, name, data });
-      if (event) buffer.add(event);
+      if (event) buffer.add(event, identity.getOwner());
       return event;
     },
     readEnvironment: () => ({
@@ -97,7 +92,6 @@ function createConsoleReporter(): QuickTixInternalErrorListener {
 
 function createBuffer(
   config: QuickTixClientConfig,
-  identity: QuickTixBrowserIdentity,
   sendRequest: QuickTixRequestSender,
   reportInternalError: QuickTixInternalErrorListener,
 ): QuickTixEventBuffer {
@@ -108,13 +102,14 @@ function createBuffer(
     maxBufferedEvents:
       config.maxBufferedEvents ?? QUICKTIX_DEFAULT_CLIENT_MAX_BUFFERED_EVENTS,
     reportInternalError,
-    sendBatch: async (events, isPageClosing) => {
+    sendBatch: async ({ owner, events, isPageClosing }) => {
       await sendRequest({
         method: "POST",
         path: `/${QUICKTIX_ROUTE_LOG_EVENTS}`,
         isPageClosing,
+        owner,
         body: {
-          anonymousId: identity.getAnonymousId(),
+          anonymousId: owner.anonymousId,
           sentAt: new Date().toISOString(),
           events,
         },

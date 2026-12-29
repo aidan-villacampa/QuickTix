@@ -166,6 +166,45 @@ describe("quickTixHandleRequest", () => {
     expect((await linkAs("user:alice", "alice")).status).toBe(200);
   });
 
+  it("refuses activity that belongs to another user", async () => {
+    const { server, storage } = createTestServer({ resolveCaller });
+    const sendAs = (path: string, content: object, user?: string) =>
+      send(
+        server,
+        buildRequest("POST", path, {
+          ...(user && { user }),
+          headers: { [QUICKTIX_ANONYMOUS_ID_HEADER]: "browser-1" },
+          body: { ...content, expectedUserId: "alice" },
+        }),
+      );
+    const buildEvents = () => ({ events: [buildEventInput()] });
+    const report = { error: { name: "Error", message: "boom", stack: null } };
+    for (const [path, content] of [
+      ["/log-events", buildEvents()],
+      ["/error-reports", report],
+      ["/tickets", TICKET_INPUT],
+    ] as const) {
+      const { status, payload } = await sendAs(path, content, "user:bob");
+      expect(status).toBe(409);
+      expect(payload).toMatchObject({ error: { code: "conflict" } });
+    }
+    expect(await storage.quickTixListTickets({ limit: 1 })).toEqual([]);
+
+    // Naming a user never logs anyone in.
+    expect((await sendAs("/log-events", buildEvents())).status).toBe(202);
+    expect(
+      (await sendAs("/log-events", buildEvents(), "user:alice")).status,
+    ).toBe(202);
+    const listFor = (userId: string) =>
+      storage.quickTixListLogEvents({
+        scope: { userId, anonymousIds: [] },
+        occurredSince: null,
+        limit: null,
+      });
+    expect(await listFor("alice")).toHaveLength(1);
+    expect(await listFor("bob")).toEqual([]);
+  });
+
   it("groups client errors and honours the trigger", async () => {
     const report = {
       body: { error: { name: "TypeError", message: "x is undefined" } },
