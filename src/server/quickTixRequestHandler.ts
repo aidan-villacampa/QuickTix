@@ -143,6 +143,7 @@ export async function quickTixRespondToRequest(
     const body =
       route.method === "GET" ? {} : await quickTixReadJsonBody(request);
     const caller = await identifyCaller(context, request, body);
+    assertExpectedUser(caller, body["expectedUserId"]);
     const ticketId = segments[TICKET_PATH.indexOf(TICKET_ID_SEGMENT)] ?? "";
     const result = await route.handle({ context, caller, url, body, ticketId });
     return quickTixJsonResponse(route.successStatus, result);
@@ -251,6 +252,22 @@ async function identifyCaller(
         ? null
         : quickTixRequireIdentifier(anonymousId, "anonymousId"),
   };
+}
+
+/**
+ * Refuses activity that one user left behind and that would now be stored
+ * under the next user's session. Older clients do not name a user.
+ */
+function assertExpectedUser(
+  { userId }: QuickTixCaller,
+  expectedUserId: unknown,
+): void {
+  if (userId === null || typeof expectedUserId !== "string") return;
+  if (expectedUserId === userId) return;
+  throw new QuickTixError(
+    "conflict",
+    "The request belongs to another user than the one logged in",
+  );
 }
 
 function parseListFilter({ searchParams }: URL): QuickTixTicketListFilter {
