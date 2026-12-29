@@ -148,6 +148,15 @@ Open <http://127.0.0.1:4180>. The example is a plain Node.js server and one HTML
 
 The PostgreSQL, Drizzle and Supabase statements are tested against an in-process PostgreSQL engine. MySQL, Prisma and MongoDB are tested against stand-ins, which cannot show how a real database behaves under load. The CI workflow has a job for live databases. To run those tests yourself, set `QUICKTIX_TEST_POSTGRES_URL`, `QUICKTIX_TEST_MYSQL_URL` or `QUICKTIX_TEST_MONGODB_URL`. Use empty throwaway databases, because the tests delete data.
 
+## Releasing
+
+1. Change the version with `npm version <version> --no-git-tag-version` and merge that into `main`.
+2. On GitHub, publish a release from `main` with a new tag: `v` followed by the version, such as `v0.2.1`.
+
+The [release workflow](.github/workflows/release.yml) then runs all tests, including those on live databases, and publishes to npm. It stops if the tag and the version differ.
+
+npm accepts the workflow through [trusted publishing](https://docs.npmjs.com/trusted-publishers/), so no token is stored on GitHub.
+
 ## Author
 
 Aidan Villacampa

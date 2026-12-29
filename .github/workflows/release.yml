@@ -1,0 +1,60 @@
+name: Release
+
+# Publishing a release on GitHub publishes the same version to npm. Releases
+# marked as a pre-release are skipped.
+on:
+  release:
+    types: [released]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # A release must not depend on files that another run left behind.
+          package-manager-cache: false
+      - name: Check that the tag matches the version in package.json
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but package.json has $version"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:package
+      - run: npm pack --ignore-scripts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: quicktix-*.tgz
+          if-no-files-found: error
+
+  # Only this job may publish, so it runs no code from this repository or its
+  # dependencies. npm trusts this file by name: keep it called release.yml.
+  publish:
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+      - run: npm publish ./quicktix-*.tgz
