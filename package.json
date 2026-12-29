@@ -6,10 +6,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aidan-villacampa/quicktix.git"
+    "url": "git+https://github.com/aidan-villacampa/QuickTix.git"
   },
-  "homepage": "https://github.com/aidan-villacampa/quicktix#readme",
-  "bugs": "https://github.com/aidan-villacampa/quicktix/issues",
+  "homepage": "https://github.com/aidan-villacampa/QuickTix#readme",
+  "bugs": "https://github.com/aidan-villacampa/QuickTix/issues",
   "type": "module",
   "sideEffects": false,
   "keywords": [
