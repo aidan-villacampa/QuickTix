@@ -177,11 +177,15 @@ export interface QuickTixTicketChanges {
 }
 
 export interface QuickTixAddCommentInput {
+  /** Choose the ID yourself to make a retry safe: it is stored only once. */
+  commentId?: string;
   body: string;
   visibility?: QuickTixCommentVisibility;
 }
 
 export interface QuickTixAddAttachmentInput {
+  /** Choose the ID yourself to make a retry safe: it is stored only once. */
+  attachmentId?: string;
   fileName: string;
   contentType: string;
   sizeBytes: number;

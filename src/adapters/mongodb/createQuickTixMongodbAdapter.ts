@@ -42,6 +42,13 @@ interface StoredDocument {
 
 type StoredFilter = Filter<StoredDocument>;
 
+/** A comment, attachment or history entry on its way to its own collection. */
+interface PendingRecord {
+  key: string;
+  table: string;
+  document: StoredDocument;
+}
+
 const DUPLICATE_KEY_CODES = [QUICKTIX_MONGODB_DUPLICATE_KEY_CODE];
 
 const TICKET_RECORD_DEFINITIONS = [
@@ -160,13 +167,18 @@ function createTicketWriteMethods(database: Db): QuickTixTicketWriteMethods {
         await collection.insertOne({ ...document, _id: ticket.ticketId });
         return "written";
       }),
-    quickTixUpdateTicket: (ticketId, changes) =>
+    quickTixUpdateTicket: ({ ticketId, expected, changes, historyEntries }) =>
       detectConflict(async () => {
-        const { matchedCount } = await collection.updateOne(
-          { _id: ticketId },
+        const wasWritten = await writeWithRecords(
+          database,
+          { _id: ticketId, ...quickTixWithNativeDates(definition, expected) },
+          historyEntries.map((entry) =>
+            toPendingRecord(QUICKTIX_HISTORY_DEFINITION, entry),
+          ),
           { $set: quickTixWithNativeDates(definition, changes) },
         );
-        return matchedCount > 0 ? "written" : "missing";
+        if (wasWritten) return "written";
+        return (await hasTicket(database, ticketId)) ? "stale" : "missing";
       }),
     async quickTixRecordTicketOccurrence(occurrence) {
       const document = await collection.findOneAndUpdate(
@@ -190,24 +202,159 @@ function createRecordAccess(database: Db): QuickTixTicketRecordAccess {
   return {
     insert: (definition, records) =>
       insertNewRecords(database, definition, records),
+    async insertWithHistory(definition, record, historyEntry) {
+      const { ticketId } = record;
+      const pending = toPendingRecord(definition, record);
+      const { key, document } = pending;
+      const stored = await openCollection(database, definition).findOne({
+        _id: document._id,
+      });
+      if (stored) return "duplicate";
+      const wasWritten = await writeWithRecords(
+        database,
+        { _id: ticketId, "pendingRecords.key": { $ne: key } },
+        [pending, toPendingRecord(QUICKTIX_HISTORY_DEFINITION, historyEntry)],
+      );
+      if (wasWritten) return "written";
+      return (await hasTicket(database, ticketId)) ? "duplicate" : "missing";
+    },
     async listForTicket(definition, ticketId, orderFields) {
-      const documents = await openCollection(database, definition)
+      // Read first: a record leaves this list only once its collection has it.
+      const pending = await listPendingDocuments(
+        database,
+        definition,
+        ticketId,
+      );
+      const stored = await openCollection(database, definition)
         .find({ ticketId })
         .sort(orderFields.map((field): [string, 1] => [field, 1]))
         .toArray();
+      const documents = mergeDocuments(stored, pending, orderFields);
       return readDocuments(definition, documents);
     },
   };
 }
 
+/**
+ * Changes a ticket and adds records to it as one step. MongoDB can only change
+ * a single document atomically without a replica set, so the records are first
+ * saved inside the ticket. Returns whether a ticket matched the filter.
+ */
+async function writeWithRecords(
+  database: Db,
+  filter: StoredFilter,
+  records: PendingRecord[],
+  changes: Record<string, unknown> = {},
+): Promise<boolean> {
+  const tickets = openCollection(database, QUICKTIX_TICKET_DEFINITION);
+  // The driver's types reject `$push` on untyped documents.
+  const update: Record<string, unknown> = {
+    ...changes,
+    $push: { pendingRecords: { $each: records } },
+  };
+  const ticket = await tickets.findOneAndUpdate(filter, update, {
+    returnDocument: "after",
+  });
+  if (!ticket) return false;
+  // The write has succeeded by now. If moving fails, reads still find the
+  // records inside the ticket, and its next write moves them.
+  await movePendingRecords(database, ticket).catch(() => undefined);
+  return true;
+}
+
+async function movePendingRecords(
+  database: Db,
+  ticket: StoredDocument,
+): Promise<void> {
+  const pending = readPendingRecords(ticket);
+  for (const definition of TICKET_RECORD_DEFINITIONS) {
+    const documents = pending
+      .filter(({ table }) => table === definition.table)
+      .map(({ document }) => document);
+    await insertNewDocuments(database, definition, documents);
+  }
+  const keys = pending.map(({ key }) => key);
+  // The driver's types reject `$pull` on untyped documents.
+  const update: Record<string, unknown> = {
+    $pull: { pendingRecords: { key: { $in: keys } } },
+  };
+  await openCollection(database, QUICKTIX_TICKET_DEFINITION).updateOne(
+    { _id: ticket._id },
+    update,
+  );
+}
+
+function toPendingRecord<StoredRecord>(
+  definition: QuickTixRecordDefinition<StoredRecord>,
+  record: StoredRecord,
+): PendingRecord {
+  const { table } = definition;
+  const document = toDocument(definition, record);
+  return { key: `${table}:${document._id}`, table, document };
+}
+
+function readPendingRecords(ticket: StoredDocument | null): PendingRecord[] {
+  return (ticket?.["pendingRecords"] ?? []) as PendingRecord[];
+}
+
+async function listPendingDocuments(
+  database: Db,
+  { table }: { table: string },
+  ticketId: string,
+): Promise<StoredDocument[]> {
+  const tickets = openCollection(database, QUICKTIX_TICKET_DEFINITION);
+  const pending = readPendingRecords(await tickets.findOne({ _id: ticketId }));
+  return pending
+    .filter((record) => record.table === table)
+    .map(({ document }) => document);
+}
+
+function mergeDocuments(
+  stored: StoredDocument[],
+  pending: StoredDocument[],
+  orderFields: string[],
+): StoredDocument[] {
+  if (pending.length === 0) return stored;
+  const documents = new Map(
+    [...pending, ...stored].map((document) => [document._id, document]),
+  );
+  return [...documents.values()].sort((first, second) =>
+    compareDocuments(first, second, orderFields),
+  );
+}
+
+function compareDocuments(
+  first: StoredDocument,
+  second: StoredDocument,
+  orderFields: string[],
+): number {
+  for (const field of orderFields) {
+    const left = first[field] as string | Date;
+    const right = second[field] as string | Date;
+    if (left < right) return -1;
+    if (left > right) return 1;
+  }
+  return 0;
+}
+
+async function hasTicket(database: Db, ticketId: string): Promise<boolean> {
+  const tickets = openCollection(database, QUICKTIX_TICKET_DEFINITION);
+  return (await tickets.findOne({ _id: ticketId })) !== null;
+}
+
 function createIdentityMethods(database: Db): QuickTixIdentityMethods {
   const definition = QUICKTIX_IDENTITY_LINK_DEFINITION;
   const collection = openCollection(database, definition);
+  const findLink = async (anonymousId: string) => {
+    const document = await collection.findOne({ _id: anonymousId });
+    return document && readDocument(definition, document);
+  };
   return {
+    quickTixGetIdentityLink: findLink,
     async quickTixInsertIdentityLink(link) {
       await insertNewRecords(database, definition, [link]);
-      const stored = await collection.findOne({ _id: link.anonymousId });
-      if (stored) return readDocument(definition, stored);
+      const stored = await findLink(link.anonymousId);
+      if (stored) return stored;
       throw new QuickTixError(
         "storage_failure",
         "The identity link was not stored",
@@ -236,12 +383,25 @@ async function insertNewRecords<StoredRecord>(
   definition: QuickTixRecordDefinition<StoredRecord>,
   records: StoredRecord[],
 ): Promise<void> {
-  if (records.length === 0) return;
-  const documents = records.map((record) => {
-    const document = quickTixWithNativeDates(definition, record);
-    const _id = definition.keys.map((key) => String(document[key])).join(":");
-    return { ...document, _id };
-  });
+  const documents = records.map((record) => toDocument(definition, record));
+  await insertNewDocuments(database, definition, documents);
+}
+
+function toDocument<StoredRecord>(
+  definition: QuickTixRecordDefinition<StoredRecord>,
+  record: StoredRecord,
+): StoredDocument {
+  const document = quickTixWithNativeDates(definition, record);
+  const _id = definition.keys.map((key) => String(document[key])).join(":");
+  return { ...document, _id };
+}
+
+async function insertNewDocuments(
+  database: Db,
+  definition: { table: string },
+  documents: StoredDocument[],
+): Promise<void> {
+  if (documents.length === 0) return;
   try {
     await openCollection(database, definition).insertMany(documents, {
       ordered: false,

@@ -1,5 +1,9 @@
 import { QUICKTIX_STORAGE_INSERT_CHUNK_SIZE } from "../../shared/quickTixConstants";
-import type { QuickTixIdentityScope } from "../QuickTixStorageAdapter";
+import type {
+  QuickTixIdentityScope,
+  QuickTixStorageAdapter,
+} from "../QuickTixStorageAdapter";
+import type { QuickTixTicketRecordAccess } from "./quickTixAdapterMethods";
 import {
   quickTixListFields,
   quickTixReadRecord,
@@ -24,11 +28,16 @@ export interface QuickTixSqlDialect {
   readJson: (column: string) => string;
   /** Tests whether a JSON list holds a string. */
   listContains: (column: string, placeholder: string) => string;
-  /** Adds a string to the end of a JSON list. */
-  listAppend: (column: string, placeholder: string) => string;
   /** Ends an insert that skips rows whose key is already stored. */
   skipDuplicates: (keyColumn: string) => string;
   isUniqueViolation: (error: unknown) => boolean;
+}
+
+/** The writes that PostgreSQL and MySQL must make atomic in different ways. */
+export interface QuickTixSqlWrites {
+  updateTicket: QuickTixStorageAdapter["quickTixUpdateTicket"];
+  recordOccurrence: QuickTixStorageAdapter["quickTixRecordTicketOccurrence"];
+  insertWithHistory: QuickTixTicketRecordAccess["insertWithHistory"];
 }
 
 /** Collects parameters while SQL text is assembled. Values never enter the text. */
@@ -48,6 +57,22 @@ export class QuickTixSqlStatement {
   bindField(value: unknown, kind: QuickTixFieldKind): string {
     if (kind !== "json") return this.bind(value);
     return this.dialect.writeJson(this.bind(JSON.stringify(value)));
+  }
+
+  /** Binds each given field and formats it with its column. */
+  bindFields<StoredRecord>(
+    definition: QuickTixRecordDefinition<StoredRecord>,
+    values: Partial<StoredRecord>,
+    format: (column: string, value: string) => string,
+  ): string[] {
+    return quickTixListFields(definition)
+      .filter(([field]) => Object.hasOwn(values, field))
+      .map(([field, kind]) =>
+        format(
+          quickTixToColumnName(field),
+          this.bindField(values[field], kind),
+        ),
+      );
   }
 
   isIn(column: string, values: readonly string[]): string {
@@ -106,17 +131,33 @@ export async function quickTixSelectRows<StoredRecord>(
   definition: QuickTixRecordDefinition<StoredRecord>,
   buildClauses: (statement: QuickTixSqlStatement) => string,
 ): Promise<StoredRecord[]> {
+  const statement = new QuickTixSqlStatement(dialect);
+  const clauses = buildClauses(statement);
+  const { rows } = await statement.run(
+    `SELECT ${quickTixSelectList(dialect, definition)} FROM ${definition.table} ${clauses}`,
+  );
+  return quickTixReadRows(definition, rows);
+}
+
+/** Lists every column of a record, for `SELECT` or `RETURNING`. */
+export function quickTixSelectList<StoredRecord>(
+  dialect: QuickTixSqlDialect,
+  definition: QuickTixRecordDefinition<StoredRecord>,
+): string {
   const columns = quickTixListFields(definition).map(([field, kind]) => {
     const column = quickTixToColumnName(field);
     return kind === "json"
       ? `${dialect.readJson(column)} AS ${column}`
       : column;
   });
-  const statement = new QuickTixSqlStatement(dialect);
-  const clauses = buildClauses(statement);
-  const { rows } = await statement.run(
-    `SELECT ${columns.join(", ")} FROM ${definition.table} ${clauses}`,
-  );
+  return columns.join(", ");
+}
+
+/** Reads rows whose columns came from `quickTixSelectList`. */
+export function quickTixReadRows<StoredRecord>(
+  definition: QuickTixRecordDefinition<StoredRecord>,
+  rows: Record<string, unknown>[],
+): StoredRecord[] {
   return rows.map((row) =>
     quickTixReadRecord(
       definition,
@@ -124,4 +165,16 @@ export async function quickTixSelectRows<StoredRecord>(
       (text) => JSON.parse(String(text)) as unknown,
     ),
   );
+}
+
+export async function quickTixDetectConflict<Outcome extends string>(
+  dialect: QuickTixSqlDialect,
+  write: () => Promise<Outcome>,
+): Promise<Outcome | "conflict"> {
+  try {
+    return await write();
+  } catch (error) {
+    if (dialect.isUniqueViolation(error)) return "conflict";
+    throw error;
+  }
 }

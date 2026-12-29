@@ -4,14 +4,11 @@ import {
   QUICKTIX_TABLE_TICKETS,
 } from "../../shared/quickTixConstants";
 import { QuickTixError } from "../../shared/QuickTixError";
-import type { QuickTixTicket } from "../../shared/quickTixTypes";
+import type { QuickTixIdentityLink } from "../../shared/quickTixTypes";
 import type {
-  QuickTixInsertOutcome,
+  QuickTixLogEventQuery,
   QuickTixStorageAdapter,
-  QuickTixTicketOccurrence,
   QuickTixTicketQuery,
-  QuickTixTicketStoredChanges,
-  QuickTixUpdateOutcome,
 } from "../QuickTixStorageAdapter";
 import {
   quickTixCreateTicketRecordMethods,
@@ -25,24 +22,26 @@ import {
   QUICKTIX_IDENTITY_LINK_DEFINITION,
   QUICKTIX_LOG_EVENT_DEFINITION,
   QUICKTIX_TICKET_DEFINITION,
-  quickTixListFields,
   quickTixToColumnName,
 } from "./quickTixRecordDefinitions";
 import {
+  quickTixDetectConflict,
   quickTixInsertRows,
   quickTixSelectRows,
   QuickTixSqlStatement,
   type QuickTixSqlDialect,
+  type QuickTixSqlWrites,
 } from "./quickTixSqlDialect";
 
 /** The storage behind both the PostgreSQL and the MySQL adapter. */
 export function createQuickTixSqlStorage(
   dialect: QuickTixSqlDialect,
+  writes: QuickTixSqlWrites,
 ): QuickTixStorageAdapter {
   return {
     ...createLogEventMethods(dialect),
-    ...createTicketMethods(dialect),
-    ...quickTixCreateTicketRecordMethods(createRecordAccess(dialect)),
+    ...createTicketMethods(dialect, writes),
+    ...quickTixCreateTicketRecordMethods(createRecordAccess(dialect, writes)),
     ...createIdentityMethods(dialect),
   };
 }
@@ -68,20 +67,7 @@ function createLogEventMethods(
         events,
         dialect.skipDuplicates("event_id"),
       ),
-    quickTixListLogEvents: ({ scope, occurredSince, limit }) =>
-      quickTixSelectRows(
-        dialect,
-        QUICKTIX_LOG_EVENT_DEFINITION,
-        (statement) => {
-          const conditions = [
-            statement.isInScope(scope, "user_id", "anonymous_id"),
-          ];
-          if (occurredSince !== null) {
-            conditions.push(`occurred_at >= ${statement.bind(occurredSince)}`);
-          }
-          return `WHERE ${conditions.join(" AND ")} ORDER BY occurred_at DESC, event_id DESC ${buildLimit(limit)}`;
-        },
-      ),
+    quickTixListLogEvents: (query) => listLogEvents(dialect, query),
     quickTixDeleteLogEventsBefore: (cutoff) =>
       deleteEvents((statement) => `occurred_at < ${statement.bind(cutoff)}`),
     quickTixDeleteLogEventsForScope: (scope) =>
@@ -91,19 +77,45 @@ function createLogEventMethods(
   };
 }
 
+function listLogEvents(
+  dialect: QuickTixSqlDialect,
+  { scope, occurredSince, limit }: QuickTixLogEventQuery,
+) {
+  return quickTixSelectRows(
+    dialect,
+    QUICKTIX_LOG_EVENT_DEFINITION,
+    (statement) => {
+      const conditions = [
+        statement.isInScope(scope, "user_id", "anonymous_id"),
+      ];
+      if (occurredSince !== null) {
+        conditions.push(`occurred_at >= ${statement.bind(occurredSince)}`);
+      }
+      return `WHERE ${conditions.join(" AND ")} ORDER BY occurred_at DESC, event_id DESC ${buildLimit(limit)}`;
+    },
+  );
+}
+
 function createTicketMethods(
   dialect: QuickTixSqlDialect,
+  writes: QuickTixSqlWrites,
 ): QuickTixTicketReadMethods & QuickTixTicketWriteMethods {
   return {
     quickTixInsertTicket: (ticket) =>
-      detectConflict(dialect, () =>
-        quickTixInsertRows(dialect, QUICKTIX_TICKET_DEFINITION, [ticket]),
-      ),
-    quickTixGetTicket: (ticketId) => findTicket(dialect, "ticket_id", ticketId),
-    quickTixUpdateTicket: (ticketId, changes) =>
-      updateTicket(dialect, ticketId, changes),
-    quickTixRecordTicketOccurrence: (occurrence) =>
-      recordOccurrence(dialect, occurrence),
+      quickTixDetectConflict(dialect, async () => {
+        await quickTixInsertRows(dialect, QUICKTIX_TICKET_DEFINITION, [ticket]);
+        return "written";
+      }),
+    async quickTixGetTicket(ticketId) {
+      const [ticket] = await quickTixSelectRows(
+        dialect,
+        QUICKTIX_TICKET_DEFINITION,
+        (statement) => `WHERE ticket_id = ${statement.bind(ticketId)}`,
+      );
+      return ticket ?? null;
+    },
+    quickTixUpdateTicket: writes.updateTicket,
+    quickTixRecordTicketOccurrence: writes.recordOccurrence,
     quickTixListTickets: (query) =>
       quickTixSelectRows(dialect, QUICKTIX_TICKET_DEFINITION, (statement) => {
         const conditions = buildTicketConditions(statement, query);
@@ -124,10 +136,12 @@ function createTicketMethods(
 
 function createRecordAccess(
   dialect: QuickTixSqlDialect,
+  { insertWithHistory }: QuickTixSqlWrites,
 ): QuickTixTicketRecordAccess {
   return {
     insert: (definition, records) =>
       quickTixInsertRows(dialect, definition, records),
+    insertWithHistory,
     listForTicket: (definition, ticketId, orderFields) =>
       quickTixSelectRows(dialect, definition, (statement) => {
         const condition = `ticket_id = ${statement.bind(ticketId)}`;
@@ -141,6 +155,7 @@ function createIdentityMethods(
   dialect: QuickTixSqlDialect,
 ): QuickTixIdentityMethods {
   return {
+    quickTixGetIdentityLink: (anonymousId) => findLink(dialect, anonymousId),
     async quickTixInsertIdentityLink(link) {
       await quickTixInsertRows(
         dialect,
@@ -148,12 +163,7 @@ function createIdentityMethods(
         [link],
         dialect.skipDuplicates("anonymous_id"),
       );
-      const [stored] = await quickTixSelectRows(
-        dialect,
-        QUICKTIX_IDENTITY_LINK_DEFINITION,
-        (statement) =>
-          `WHERE anonymous_id = ${statement.bind(link.anonymousId)}`,
-      );
+      const stored = await findLink(dialect, link.anonymousId);
       if (stored) return stored;
       throw new QuickTixError(
         "storage_failure",
@@ -177,85 +187,21 @@ function createIdentityMethods(
   };
 }
 
+async function findLink(
+  dialect: QuickTixSqlDialect,
+  anonymousId: string,
+): Promise<QuickTixIdentityLink | null> {
+  const [link] = await quickTixSelectRows(
+    dialect,
+    QUICKTIX_IDENTITY_LINK_DEFINITION,
+    (statement) => `WHERE anonymous_id = ${statement.bind(anonymousId)}`,
+  );
+  return link ?? null;
+}
+
 /** Written into the text because MySQL cannot bind LIMIT in prepared statements. */
 function buildLimit(limit: number | null): string {
   return limit === null ? "" : `LIMIT ${Math.trunc(limit)}`;
-}
-
-async function detectConflict(
-  dialect: QuickTixSqlDialect,
-  write: () => Promise<unknown>,
-): Promise<QuickTixInsertOutcome> {
-  try {
-    await write();
-    return "written";
-  } catch (error) {
-    if (dialect.isUniqueViolation(error)) return "conflict";
-    throw error;
-  }
-}
-
-async function findTicket(
-  dialect: QuickTixSqlDialect,
-  column: "ticket_id" | "open_fingerprint",
-  value: string,
-): Promise<QuickTixTicket | null> {
-  const [ticket] = await quickTixSelectRows(
-    dialect,
-    QUICKTIX_TICKET_DEFINITION,
-    (statement) => `WHERE ${column} = ${statement.bind(value)}`,
-  );
-  return ticket ?? null;
-}
-
-async function updateTicket(
-  dialect: QuickTixSqlDialect,
-  ticketId: string,
-  changes: QuickTixTicketStoredChanges,
-): Promise<QuickTixUpdateOutcome> {
-  const statement = new QuickTixSqlStatement(dialect);
-  const assignments = quickTixListFields(QUICKTIX_TICKET_DEFINITION)
-    .filter(([field]) => Object.hasOwn(changes, field))
-    .map(([field, kind]) => {
-      const value = changes[field as keyof QuickTixTicketStoredChanges];
-      return `${quickTixToColumnName(field)} = ${statement.bindField(value, kind)}`;
-    });
-  const outcome = await detectConflict(dialect, () =>
-    statement.run(
-      `UPDATE ${QUICKTIX_TABLE_TICKETS} SET ${assignments.join(", ")} WHERE ticket_id = ${statement.bind(ticketId)}`,
-    ),
-  );
-  if (outcome === "conflict") return outcome;
-  // MySQL may report zero affected rows when the new values equal the old.
-  const ticket = await findTicket(dialect, "ticket_id", ticketId);
-  return ticket ? "written" : "missing";
-}
-
-async function recordOccurrence(
-  dialect: QuickTixSqlDialect,
-  { openFingerprint, affectedUserId, occurredAt }: QuickTixTicketOccurrence,
-): Promise<QuickTixTicket | null> {
-  const statement = new QuickTixSqlStatement(dialect);
-  const assignments = [
-    "occurrence_count = occurrence_count + 1",
-    `last_occurred_at = ${statement.bind(occurredAt)}`,
-    `updated_at = ${statement.bind(occurredAt)}`,
-  ];
-  if (affectedUserId !== null) {
-    const column = "affected_user_ids";
-    const isListed = dialect.listContains(
-      column,
-      statement.bind(affectedUserId),
-    );
-    const extended = dialect.listAppend(column, statement.bind(affectedUserId));
-    assignments.push(
-      `${column} = CASE WHEN ${isListed} THEN ${column} ELSE ${extended} END`,
-    );
-  }
-  await statement.run(
-    `UPDATE ${QUICKTIX_TABLE_TICKETS} SET ${assignments.join(", ")} WHERE open_fingerprint = ${statement.bind(openFingerprint)}`,
-  );
-  return findTicket(dialect, "open_fingerprint", openFingerprint);
 }
 
 function buildTicketConditions(

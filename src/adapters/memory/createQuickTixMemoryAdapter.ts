@@ -8,11 +8,15 @@ import type {
 } from "../../shared/quickTixTypes";
 import type {
   QuickTixIdentityScope,
+  QuickTixRecordOutcome,
   QuickTixStorageAdapter,
-  QuickTixTicketOccurrence,
   QuickTixTicketPosition,
   QuickTixTicketQuery,
+  QuickTixTicketUpdate,
+  QuickTixUpdateOutcome,
 } from "../QuickTixStorageAdapter";
+import { quickTixApplyOccurrence } from "../shared/quickTixOccurrence";
+import { quickTixHoldsValues } from "../shared/quickTixRecordDefinitions";
 
 interface MemoryState {
   logEvents: Map<string, QuickTixLogEvent>;
@@ -43,6 +47,7 @@ type TicketMethods = Pick<
 type IdentityMethods = Pick<
   QuickTixStorageAdapter,
   | "quickTixInsertIdentityLink"
+  | "quickTixGetIdentityLink"
   | "quickTixListLinkedAnonymousIds"
   | "quickTixDeleteIdentityLinksForUser"
 >;
@@ -99,33 +104,23 @@ function createLogEventMethods(state: MemoryState): LogEventMethods {
 }
 
 function createTicketMethods(state: MemoryState): TicketMethods {
-  const findOpen = (fingerprint: string | null | undefined) =>
-    fingerprint
-      ? [...state.tickets.values()].find(
-          (ticket) => ticket.openFingerprint === fingerprint,
-        )
-      : undefined;
   return {
     quickTixInsertTicket(ticket) {
-      if (findOpen(ticket.openFingerprint)) return Promise.resolve("conflict");
+      if (findOpenTicket(state, ticket.openFingerprint)) {
+        return Promise.resolve("conflict");
+      }
       state.tickets.set(ticket.ticketId, structuredClone(ticket));
       return Promise.resolve("written");
     },
     quickTixGetTicket: (ticketId) =>
       resolveCopy(state.tickets.get(ticketId) ?? null),
-    quickTixUpdateTicket(ticketId, changes) {
-      const ticket = state.tickets.get(ticketId);
-      if (!ticket) return Promise.resolve("missing");
-      const holder = findOpen(changes.openFingerprint);
-      if (holder && holder.ticketId !== ticketId) {
-        return Promise.resolve("conflict");
-      }
-      Object.assign(ticket, structuredClone(changes));
-      return Promise.resolve("written");
-    },
+    quickTixUpdateTicket: (update) =>
+      Promise.resolve(updateTicket(state, update)),
     quickTixRecordTicketOccurrence(occurrence) {
-      const ticket = findOpen(occurrence.openFingerprint);
-      if (ticket) applyOccurrence(ticket, occurrence);
+      const ticket = findOpenTicket(state, occurrence.openFingerprint);
+      if (ticket) {
+        Object.assign(ticket, quickTixApplyOccurrence(ticket, occurrence));
+      }
       return resolveCopy(ticket ?? null);
     },
     quickTixListTickets(query) {
@@ -148,16 +143,24 @@ function createTicketRecordMethods(state: MemoryState): TicketRecordMethods {
     },
     quickTixListTicketTrailEvents: (ticketId) =>
       resolveCopy(state.trailEvents.get(ticketId) ?? []),
-    quickTixInsertTicketComment(comment) {
-      state.comments.push(structuredClone(comment));
-      return Promise.resolve();
-    },
+    quickTixInsertTicketComment: (comment, historyEntry) =>
+      insertWithHistory(
+        state,
+        state.comments,
+        comment,
+        "commentId",
+        historyEntry,
+      ),
     quickTixListTicketComments: (ticketId) =>
       listForTicket(state.comments, ticketId),
-    quickTixInsertTicketAttachment(attachment) {
-      state.attachments.push(structuredClone(attachment));
-      return Promise.resolve();
-    },
+    quickTixInsertTicketAttachment: (attachment, historyEntry) =>
+      insertWithHistory(
+        state,
+        state.attachments,
+        attachment,
+        "attachmentId",
+        historyEntry,
+      ),
     quickTixListTicketAttachments: (ticketId) =>
       listForTicket(state.attachments, ticketId),
     quickTixInsertTicketHistoryEntries(entries) {
@@ -178,6 +181,8 @@ function createIdentityMethods(state: MemoryState): IdentityMethods {
       state.identityLinks.set(link.anonymousId, stored);
       return resolveCopy(stored);
     },
+    quickTixGetIdentityLink: (anonymousId) =>
+      resolveCopy(state.identityLinks.get(anonymousId) ?? null),
     quickTixListLinkedAnonymousIds: (userId) =>
       Promise.resolve(listLinks(userId).map((link) => link.anonymousId)),
     quickTixDeleteIdentityLinksForUser(userId) {
@@ -187,6 +192,46 @@ function createIdentityMethods(state: MemoryState): IdentityMethods {
       return Promise.resolve();
     },
   };
+}
+
+function findOpenTicket(
+  state: MemoryState,
+  fingerprint: string | null | undefined,
+): QuickTixTicket | undefined {
+  if (!fingerprint) return undefined;
+  return [...state.tickets.values()].find(
+    (ticket) => ticket.openFingerprint === fingerprint,
+  );
+}
+
+function updateTicket(
+  state: MemoryState,
+  { ticketId, expected, changes, historyEntries }: QuickTixTicketUpdate,
+): QuickTixUpdateOutcome {
+  const ticket = state.tickets.get(ticketId);
+  if (!ticket) return "missing";
+  if (!quickTixHoldsValues(ticket, expected)) return "stale";
+  const holder = findOpenTicket(state, changes.openFingerprint);
+  if (holder && holder.ticketId !== ticketId) return "conflict";
+  Object.assign(ticket, structuredClone(changes));
+  state.historyEntries.push(...structuredClone(historyEntries));
+  return "written";
+}
+
+function insertWithHistory<Item extends { ticketId: string }>(
+  state: MemoryState,
+  items: Item[],
+  item: Item,
+  idField: keyof Item,
+  historyEntry: QuickTixTicketHistoryEntry,
+): Promise<QuickTixRecordOutcome> {
+  if (!state.tickets.has(item.ticketId)) return Promise.resolve("missing");
+  if (items.some((stored) => stored[idField] === item[idField])) {
+    return Promise.resolve("duplicate");
+  }
+  items.push(structuredClone(item));
+  state.historyEntries.push(structuredClone(historyEntry));
+  return Promise.resolve("written");
 }
 
 function deleteTicket(state: MemoryState, ticketId: string): Promise<void> {
@@ -242,18 +287,6 @@ function matchesTicketQuery(
     !query.after || comparePositions(ticket, query.after) < 0,
   ];
   return checks.every(Boolean);
-}
-
-function applyOccurrence(
-  ticket: QuickTixTicket,
-  { affectedUserId, occurredAt }: QuickTixTicketOccurrence,
-): void {
-  ticket.occurrenceCount += 1;
-  ticket.lastOccurredAt = occurredAt;
-  ticket.updatedAt = occurredAt;
-  if (affectedUserId && !ticket.affectedUserIds.includes(affectedUserId)) {
-    ticket.affectedUserIds.push(affectedUserId);
-  }
 }
 
 function compareText(first: string, second: string): number {

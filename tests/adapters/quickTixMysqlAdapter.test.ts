@@ -6,16 +6,40 @@ import {
   createQuickTixMysqlAdapter,
   type QuickTixMysqlPool,
 } from "../../src/adapters/mysql";
+import type { QuickTixTicket } from "../../src/shared/quickTixTypes";
 import {
+  buildTestHistoryEntry,
   buildTestLogEvent,
   buildTestTicket,
+  buildTestUpdate,
   describeQuickTixAdapterConformance,
 } from "./quickTixAdapterConformance";
 
 function createStubPool(...results: unknown[]) {
   const execute = vi.fn<QuickTixMysqlPool["execute"]>();
   for (const result of results) execute.mockResolvedValueOnce([result, null]);
-  return { execute };
+  const connection = {
+    execute,
+    beginTransaction: vi.fn(() => Promise.resolve()),
+    commit: vi.fn(() => Promise.resolve()),
+    rollback: vi.fn(() => Promise.resolve()),
+    release: vi.fn(),
+  };
+  return {
+    execute,
+    connection,
+    getConnection: () => Promise.resolve(connection),
+  };
+}
+
+function toTicketRow(ticket: QuickTixTicket): Record<string, unknown> {
+  const isJson = (value: unknown) => typeof value === "object" && value;
+  return Object.fromEntries(
+    Object.entries(ticket).map(([field, value]: [string, unknown]) => [
+      field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
+      isJson(value) ? JSON.stringify(value) : value,
+    ]),
+  );
 }
 
 describe("mysql adapter statements", () => {
@@ -85,6 +109,81 @@ describe("mysql adapter statements", () => {
     await expect(
       adapter.quickTixInsertTicket(buildTestTicket()),
     ).rejects.toThrow("gone away");
+  });
+});
+
+describe("mysql adapter transactions", () => {
+  const failWith = (code: string) => Object.assign(new Error(code), { code });
+  const closing = buildTestUpdate({
+    expected: { status: "open" },
+    changes: { status: "closed" },
+    historyEntries: [buildTestHistoryEntry()],
+  });
+  const written = { affectedRows: 1 };
+
+  it("locks the ticket, then commits the change with its history", async () => {
+    const row = toTicketRow(buildTestTicket());
+    const pool = createStubPool([row], written, written);
+    const adapter = createQuickTixMysqlAdapter({ pool });
+    expect(await adapter.quickTixUpdateTicket(closing)).toBe("written");
+    const statements = pool.execute.mock.calls.map(([text]) => text);
+    expect(statements[0]).toMatch(/^SELECT .* FOR UPDATE$/);
+    expect(statements[1]).toMatch(/^UPDATE quicktix_tickets/);
+    expect(statements[2]).toMatch(/^INSERT INTO quicktix_ticket_history/);
+    expect(pool.connection.commit).toHaveBeenCalledOnce();
+    expect(pool.connection.release).toHaveBeenCalledOnce();
+  });
+
+  it("writes nothing when the ticket has changed or is gone", async () => {
+    const row = toTicketRow(buildTestTicket({ status: "resolved" }));
+    const pool = createStubPool([row], []);
+    const adapter = createQuickTixMysqlAdapter({ pool });
+    expect(await adapter.quickTixUpdateTicket(closing)).toBe("stale");
+    expect(await adapter.quickTixUpdateTicket(closing)).toBe("missing");
+    expect(pool.execute).toHaveBeenCalledTimes(2);
+  });
+
+  it("rolls everything back when the history cannot be stored", async () => {
+    const row = toTicketRow(buildTestTicket());
+    const pool = createStubPool([row], written);
+    pool.execute.mockRejectedValueOnce(new Error("disk full"));
+    const adapter = createQuickTixMysqlAdapter({ pool });
+    await expect(adapter.quickTixUpdateTicket(closing)).rejects.toThrow(
+      "disk full",
+    );
+    expect(pool.connection.rollback).toHaveBeenCalledOnce();
+    expect(pool.connection.commit).not.toHaveBeenCalled();
+    expect(pool.connection.release).toHaveBeenCalledOnce();
+  });
+
+  it("counts an occurrence again after a deadlock", async () => {
+    const ticket = buildTestTicket({ affectedUserIds: ["user-1"] });
+    const pool = createStubPool();
+    pool.execute
+      .mockRejectedValueOnce(failWith("ER_LOCK_DEADLOCK"))
+      .mockResolvedValueOnce([[toTicketRow(ticket)], null])
+      .mockResolvedValueOnce([written, null]);
+    const adapter = createQuickTixMysqlAdapter({ pool });
+    const counted = await adapter.quickTixRecordTicketOccurrence({
+      openFingerprint: "same",
+      affectedUserId: "user-2",
+      occurredAt: ticket.createdAt,
+    });
+    expect(counted).toMatchObject({
+      occurrenceCount: 2,
+      affectedUserIds: ["user-1", "user-2"],
+    });
+    expect(pool.connection.rollback).toHaveBeenCalledOnce();
+    expect(pool.connection.release).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a single connection", () => {
+    const { connection } = createStubPool();
+    expect(() =>
+      createQuickTixMysqlAdapter({
+        pool: connection as unknown as QuickTixMysqlPool,
+      }),
+    ).toThrow(expect.objectContaining({ code: "invalid_configuration" }));
   });
 });
 

@@ -8,6 +8,7 @@ import {
   QUICKTIX_MAX_URL_LENGTH,
 } from "../shared/quickTixConstants";
 import { QuickTixError } from "../shared/QuickTixError";
+import { quickTixCreateIdentifier } from "../shared/quickTixIdentifiers";
 import {
   quickTixCleanText,
   quickTixIsPlainRecord,
@@ -177,6 +178,7 @@ export function quickTixValidateCommentInput(
 ): Required<QuickTixAddCommentInput> {
   const input = quickTixRequireRecord(value, "comment");
   return {
+    commentId: optionalRecordId(input["commentId"], "commentId"),
     body: requireRedactedText(
       input["body"],
       "body",
@@ -194,13 +196,14 @@ export function quickTixValidateCommentInput(
 export function quickTixValidateAttachmentInput(
   value: unknown,
   redactText: QuickTixTextRedactor,
-): QuickTixAddAttachmentInput {
+): Required<QuickTixAddAttachmentInput> {
   const input = quickTixRequireRecord(value, "attachment");
   const sizeBytes = input["sizeBytes"];
   if (!Number.isSafeInteger(sizeBytes) || (sizeBytes as number) < 0) {
     throw invalidInput("sizeBytes must be a whole number of zero or more");
   }
   return {
+    attachmentId: optionalRecordId(input["attachmentId"], "attachmentId"),
     fileName: requireRedactedText(
       input["fileName"],
       "fileName",
@@ -276,6 +279,11 @@ function requireRedactedText(
 ): string {
   const text = requireText(value, field, maxLength).trim();
   return quickTixRedactBoundedText(text, maxLength, redactText);
+}
+
+function optionalRecordId(value: unknown, field: string): string {
+  if (value === null || value === undefined) return quickTixCreateIdentifier();
+  return quickTixRequireIdentifier(value, field);
 }
 
 function optionalName(

@@ -52,9 +52,21 @@ export interface QuickTixTicketOccurrence {
   occurredAt: string;
 }
 
+export interface QuickTixTicketUpdate {
+  ticketId: string;
+  /** What the ticket must still hold. Otherwise nothing may be written. */
+  expected: QuickTixTicketStoredChanges;
+  changes: QuickTixTicketStoredChanges;
+  /** Stored together with the changes. Can be empty. */
+  historyEntries: QuickTixTicketHistoryEntry[];
+}
+
 /** `conflict` means another ticket already holds the same `openFingerprint`. */
 export type QuickTixInsertOutcome = "written" | "conflict";
-export type QuickTixUpdateOutcome = QuickTixInsertOutcome | "missing";
+/** `stale` means the ticket no longer holds the expected values. */
+export type QuickTixUpdateOutcome = QuickTixInsertOutcome | "missing" | "stale";
+/** `duplicate` means the record's ID is taken, `missing` that its ticket is gone. */
+export type QuickTixRecordOutcome = "written" | "duplicate" | "missing";
 
 /**
  * The contract between QuickTix and the host app's database. Implement it to
@@ -76,9 +88,12 @@ export interface QuickTixStorageAdapter {
 
   quickTixInsertTicket(ticket: QuickTixTicket): Promise<QuickTixInsertOutcome>;
   quickTixGetTicket(ticketId: string): Promise<QuickTixTicket | null>;
+  /**
+   * Atomically checks the expected values, changes only the given fields and
+   * stores the history. Any outcome but `written` must leave nothing behind.
+   */
   quickTixUpdateTicket(
-    ticketId: string,
-    changes: QuickTixTicketStoredChanges,
+    update: QuickTixTicketUpdate,
   ): Promise<QuickTixUpdateOutcome>;
   /**
    * Atomically adds one occurrence to the ticket holding `openFingerprint`,
@@ -100,14 +115,20 @@ export interface QuickTixStorageAdapter {
   /** This and the lists below are oldest first. */
   quickTixListTicketTrailEvents(ticketId: string): Promise<QuickTixLogEvent[]>;
 
-  quickTixInsertTicketComment(comment: QuickTixTicketComment): Promise<void>;
+  /** Stores the comment and its history entry together, or neither. */
+  quickTixInsertTicketComment(
+    comment: QuickTixTicketComment,
+    historyEntry: QuickTixTicketHistoryEntry,
+  ): Promise<QuickTixRecordOutcome>;
   quickTixListTicketComments(
     ticketId: string,
   ): Promise<QuickTixTicketComment[]>;
 
+  /** Stores the attachment and its history entry together, or neither. */
   quickTixInsertTicketAttachment(
     attachment: QuickTixTicketAttachment,
-  ): Promise<void>;
+    historyEntry: QuickTixTicketHistoryEntry,
+  ): Promise<QuickTixRecordOutcome>;
   quickTixListTicketAttachments(
     ticketId: string,
   ): Promise<QuickTixTicketAttachment[]>;
@@ -126,6 +147,10 @@ export interface QuickTixStorageAdapter {
   quickTixInsertIdentityLink(
     link: QuickTixIdentityLink,
   ): Promise<QuickTixIdentityLink>;
+  /** Returns who an anonymous ID is linked to, or `null`. */
+  quickTixGetIdentityLink(
+    anonymousId: string,
+  ): Promise<QuickTixIdentityLink | null>;
   quickTixListLinkedAnonymousIds(userId: string): Promise<string[]>;
   quickTixDeleteIdentityLinksForUser(userId: string): Promise<void>;
 }

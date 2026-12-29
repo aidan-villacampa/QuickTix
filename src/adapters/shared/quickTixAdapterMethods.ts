@@ -1,4 +1,8 @@
-import type { QuickTixStorageAdapter } from "../QuickTixStorageAdapter";
+import type { QuickTixTicketHistoryEntry } from "../../shared/quickTixTypes";
+import type {
+  QuickTixRecordOutcome,
+  QuickTixStorageAdapter,
+} from "../QuickTixStorageAdapter";
 import {
   QUICKTIX_ATTACHMENT_DEFINITION,
   QUICKTIX_COMMENT_DEFINITION,
@@ -32,6 +36,7 @@ export type QuickTixTicketWriteMethods = Pick<
 export type QuickTixIdentityMethods = Pick<
   QuickTixStorageAdapter,
   | "quickTixInsertIdentityLink"
+  | "quickTixGetIdentityLink"
   | "quickTixListLinkedAnonymousIds"
   | "quickTixDeleteIdentityLinksForUser"
 >;
@@ -50,6 +55,12 @@ export interface QuickTixTicketRecordAccess {
     definition: QuickTixRecordDefinition<StoredRecord>,
     records: StoredRecord[],
   ) => Promise<void>;
+  /** Stores a record and its history entry together, or neither. */
+  insertWithHistory: <StoredRecord extends { ticketId: string }>(
+    definition: QuickTixRecordDefinition<StoredRecord>,
+    record: StoredRecord,
+    historyEntry: QuickTixTicketHistoryEntry,
+  ) => Promise<QuickTixRecordOutcome>;
   /** Lists one ticket's records, ascending by each of `orderFields` in turn. */
   listForTicket: <StoredRecord>(
     definition: QuickTixRecordDefinition<StoredRecord>,
@@ -66,6 +77,7 @@ const TRAIL_AS_LOG_EVENTS = {
 
 export function quickTixCreateTicketRecordMethods({
   insert,
+  insertWithHistory,
   listForTicket,
 }: QuickTixTicketRecordAccess): QuickTixTicketRecordMethods {
   return {
@@ -75,15 +87,19 @@ export function quickTixCreateTicketRecordMethods({
     },
     quickTixListTicketTrailEvents: (id) =>
       listForTicket(TRAIL_AS_LOG_EVENTS, id, ["occurredAt", "eventId"]),
-    quickTixInsertTicketComment: (comment) =>
-      insert(QUICKTIX_COMMENT_DEFINITION, [comment]),
+    quickTixInsertTicketComment: (comment, historyEntry) =>
+      insertWithHistory(QUICKTIX_COMMENT_DEFINITION, comment, historyEntry),
     quickTixListTicketComments: (id) =>
       listForTicket(QUICKTIX_COMMENT_DEFINITION, id, [
         "createdAt",
         "commentId",
       ]),
-    quickTixInsertTicketAttachment: (attachment) =>
-      insert(QUICKTIX_ATTACHMENT_DEFINITION, [attachment]),
+    quickTixInsertTicketAttachment: (attachment, historyEntry) =>
+      insertWithHistory(
+        QUICKTIX_ATTACHMENT_DEFINITION,
+        attachment,
+        historyEntry,
+      ),
     quickTixListTicketAttachments: (id) =>
       listForTicket(QUICKTIX_ATTACHMENT_DEFINITION, id, [
         "createdAt",

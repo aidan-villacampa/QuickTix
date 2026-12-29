@@ -144,23 +144,25 @@ async function completeNewTicket(
   caller: QuickTixCaller,
   ticket: QuickTixTicket,
 ): Promise<void> {
-  // The ticket is already saved, so losing its trail or first history entry
-  // must not make the reporter think that submitting it failed.
-  try {
-    const trail = await quickTixReadLookbackTrail(context, caller);
-    await context.storage.quickTixInsertTicketTrailEvents(
-      ticket.ticketId,
-      trail,
-    );
-    await context.storage.quickTixInsertTicketHistoryEntries([
-      quickTixCreateHistoryEntry(context, caller, ticket.ticketId, {
-        field: "created",
-        previousValue: null,
-        nextValue: ticket.origin,
-      }),
-    ]);
-  } catch (error) {
-    context.reportInternalError(error);
+  const { storage } = context;
+  const { ticketId, origin } = ticket;
+  const createdEntry = quickTixCreateHistoryEntry(context, caller, ticketId, {
+    field: "created",
+    previousValue: null,
+    nextValue: origin,
+  });
+  // The ticket is already saved, so losing its first history entry or trail
+  // must not make the reporter think that submitting it failed. Each is stored
+  // by itself, so that losing one does not lose the other.
+  const results = await Promise.allSettled([
+    storage.quickTixInsertTicketHistoryEntries([createdEntry]),
+    quickTixReadLookbackTrail(context, caller).then((trail) =>
+      storage.quickTixInsertTicketTrailEvents(ticketId, trail),
+    ),
+  ]);
+  for (const result of results) {
+    if (result.status === "fulfilled") continue;
+    context.reportInternalError(result.reason);
   }
   await context.hooks.emit("ticketCreated", { ticket });
 }
