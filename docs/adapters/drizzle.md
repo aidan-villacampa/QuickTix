@@ -54,3 +54,7 @@ export const ticketsByStatus = await database
 ```
 
 Read from the tables freely, but change tickets through QuickTix. Direct writes skip history, hooks and duplicate grouping.
+
+## Good to know
+
+The adapter changes tickets with a single SQL statement through Drizzle's `execute`, so it works with drivers that have no transactions, such as Neon over HTTP.

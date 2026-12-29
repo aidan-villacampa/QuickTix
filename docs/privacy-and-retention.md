@@ -26,7 +26,7 @@ QuickTix replaces these with `[REDACTED]`:
 - JSON Web Tokens, and `Bearer` and `Basic` credentials
 - Payment card numbers
 
-It runs in the browser before an event is sent, and again on the server. It covers log events, errors, environment details, comments, and the titles and descriptions of new tickets. It does not cover a title changed later, tags, categories or attachment names.
+It runs in the browser before an event is sent, and again on the server. It covers log events, errors, environment details, comments, and every free-text field of a ticket: title, description, category, tags and attachment names, on creation and when they change later. URLs and IDs are stored as given.
 
 Redaction works by pattern, so it will miss things. It does not look for names, email addresses, phone numbers or postal addresses.
 
@@ -52,7 +52,18 @@ export const redact: QuickTixRedactHook = (event) => {
 
 Pass it to `createQuickTixServer({ redact })`. If the hook throws, the batch is not stored.
 
-The hook covers log events only. Tickets and comments get the built-in redaction, so clean their text in your own form if you need more.
+That hook covers log events only. For tickets, comments, attachments and errors, use `redactText`. It receives one piece of text at a time and returns what to store:
+
+```ts
+import type { QuickTixTextRedactor } from "quicktix";
+
+const EMAIL_ADDRESS = /[^\s@"]+@[^\s@"]+\.[^\s@"]+/g;
+
+export const redactText: QuickTixTextRedactor = (text) =>
+  text.replace(EMAIL_ADDRESS, "[EMAIL]");
+```
+
+Pass it to `createQuickTixServer({ redactText })`. If it throws, nothing is stored.
 
 ## Reduce what you collect
 
@@ -66,6 +77,8 @@ The hook covers log events only. Tickets and comments get the built-in redaction
 Each browser gets a random ID, kept in `localStorage` under `quicktix:anonymous-id`. A session ID is kept in `sessionStorage` under `quicktix:session-id`. QuickTix sets no cookies.
 
 For logged-out visitors, the anonymous ID works like a password: whoever has it can read the tickets that visitor submitted. Do not log it or put it in a URL. Call `quickTixResetIdentity` on logout, so that the next person on the same computer gets a new one.
+
+Once a visitor logs in and their anonymous ID is linked, the ID alone no longer gives access to anything. Their tickets can then be read only while they are logged in. An ID that is never linked does not expire. Its tickets stay readable to whoever holds it until they are deleted.
 
 ## Delete old logs
 

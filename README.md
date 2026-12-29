@@ -115,6 +115,7 @@ Every method starts with `quickTix`, every type with `QuickTix`, every table wit
 - [Data schema](docs/data-schema.md)
 - [Privacy and retention](docs/privacy-and-retention.md)
 - [GitHub sync](docs/github-sync.md)
+- [Upgrading](docs/upgrading.md)
 
 Run `npm run docs:dev` in this repository to read them as a website.
 
@@ -129,13 +130,14 @@ Open <http://127.0.0.1:4180>. The example is a plain Node.js server and one HTML
 
 ## Development
 
-| Command              | What it does                                         |
-| -------------------- | ---------------------------------------------------- |
-| `npm test`           | Runs the tests                                       |
-| `npm run verify`     | Checks formatting, lint, types and tests, and builds |
-| `npm run docs:build` | Builds the documentation site                        |
+| Command                | What it does                                         |
+| ---------------------- | ---------------------------------------------------- |
+| `npm test`             | Runs the tests                                       |
+| `npm run verify`       | Checks formatting, lint, types and tests, and builds |
+| `npm run test:package` | Loads the built package as ESM and CommonJS          |
+| `npm run docs:build`   | Builds the documentation site                        |
 
-The PostgreSQL adapter is tested against an in-process PostgreSQL engine. To test against live databases, set `QUICKTIX_TEST_POSTGRES_URL`, `QUICKTIX_TEST_MYSQL_URL` or `QUICKTIX_TEST_MONGODB_URL`. Use empty throwaway databases, because the tests delete data.
+The PostgreSQL, Drizzle and Supabase statements are tested against an in-process PostgreSQL engine. MySQL, Prisma and MongoDB are tested against stand-ins, which cannot show how a real database behaves under load. The CI workflow has a job for live databases. To run those tests yourself, set `QUICKTIX_TEST_POSTGRES_URL`, `QUICKTIX_TEST_MYSQL_URL` or `QUICKTIX_TEST_MONGODB_URL`. Use empty throwaway databases, because the tests delete data.
 
 ## Author
 
