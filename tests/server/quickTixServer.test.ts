@@ -339,6 +339,25 @@ describe("simultaneous ticket updates", () => {
     expect(ticket.priority).toBe(replaced);
   });
 
+  it("emits nothing when a change cannot be stored", async () => {
+    const storage = createQuickTixMemoryAdapter();
+    const { server } = createTestServer({ storage });
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    const fail = () => Promise.reject(new Error("disk full"));
+    storage.quickTixUpdateTicket = fail;
+    storage.quickTixInsertTicketComment = fail;
+    const listener = vi.fn();
+    server.quickTixOn("ticketUpdated", listener);
+    server.quickTixOn("ticketCommentAdded", listener);
+    for (const request of [
+      server.quickTixUpdateTicket(SUPPORT, ticketId, CLOSE),
+      server.quickTixAddComment(ALICE, ticketId, { body: "Hello" }),
+    ]) {
+      await expect(request).rejects.toMatchObject({ code: "storage_failure" });
+    }
+    expect(listener).not.toHaveBeenCalled();
+  });
+
   it("gives up with a conflict when the ticket never settles", async () => {
     const storage = createQuickTixMemoryAdapter();
     storage.quickTixUpdateTicket = () => Promise.resolve("stale");
