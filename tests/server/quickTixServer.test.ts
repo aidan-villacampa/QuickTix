@@ -626,6 +626,25 @@ describe("privacy, retention and user data", () => {
   });
 });
 
+describe("anonymous IDs after login", () => {
+  it("stop giving access to a logged-out holder", async () => {
+    const { server } = createTestServer();
+    const { ticketId } = await server.quickTixCreateTicket(
+      VISITOR,
+      TICKET_INPUT,
+    );
+    await server.quickTixGetTicket(VISITOR, ticketId);
+    await server.quickTixLinkIdentity(ALICE);
+
+    await expect(
+      server.quickTixGetTicket(VISITOR, ticketId),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect((await server.quickTixListTickets(VISITOR)).tickets).toEqual([]);
+    const { ticket } = await server.quickTixGetTicket(ALICE, ticketId);
+    expect(ticket.ticketId).toBe(ticketId);
+  });
+});
+
 describe("listing", () => {
   it("pages through every ticket exactly once", async () => {
     const { server } = createTestServer();
