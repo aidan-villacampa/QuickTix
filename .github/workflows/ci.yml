@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+      - run: npm run test:package
+
+  # The databases are thrown away with the job, because the tests delete data.
+  live-databases:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:13
+        env:
+          POSTGRES_PASSWORD: quicktix
+          POSTGRES_DB: quicktix
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 5s
+          --health-retries 20
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: quicktix
+          MYSQL_DATABASE: quicktix
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping --host 127.0.0.1 --password=quicktix"
+          --health-interval 5s
+          --health-retries 20
+      mongodb:
+        image: mongo:5
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'"
+          --health-interval 5s
+          --health-retries 20
+    env:
+      QUICKTIX_TEST_POSTGRES_URL: postgres://postgres:quicktix@127.0.0.1:5432/quicktix
+      QUICKTIX_TEST_MYSQL_URL: mysql://root:quicktix@127.0.0.1:3306/quicktix
+      QUICKTIX_TEST_MONGODB_URL: mongodb://127.0.0.1:27017
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test

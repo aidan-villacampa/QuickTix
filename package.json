@@ -95,6 +95,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:package": "node scripts/checkPackageEntryPoints.mjs",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "example": "npm run build && node examples/basic-app/server.mjs",
