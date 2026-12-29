@@ -30,6 +30,8 @@ export const quickTixServer = createQuickTixServer({
 | `lookback.maxAgeMinutes` | `30`            | Oldest event copied onto a new ticket.                                      |
 | `retention.logDays`      | `30`            | Days to keep logs, or `null` to keep them forever.                          |
 | `redact`                 | None            | Changes or drops each log event before it is stored.                        |
+| `redactText`             | None            | Changes the free text of tickets, comments, attachments and errors.         |
+| `admitRequest`           | None            | Refuses HTTP requests, for example to limit their rate.                     |
 | `onInternalError`        | `console.error` | Receives failures QuickTix contains, such as a failing event listener.      |
 | `clock`                  | System time     | Supplies the current time. Useful in tests.                                 |
 
@@ -105,6 +107,12 @@ Fields that can change are `title`, `status`, `priority`, `severity`, `assigneeI
 - **Severity:** `minor`, `major` or `critical`. How bad the problem is.
 - **Defaults:** submitted tickets start as `normal` and `minor`, error tickets as `normal` and `major`.
 
+A change and its history are stored together or not at all. If the ticket changes in the meantime, QuickTix reads it again and checks the request against the new values. If that keeps happening, you get `conflict`.
+
+Comments and attachments accept a `commentId` or `attachmentId`, which makes them [safe to send again](client-sdk.md#send-a-comment-or-attachment-again).
+
+A new ticket is stored first, then its trail and its first history entry. If one of those fails, the ticket stays and `onInternalError` receives the error. The trail is not copied later, but the events remain in the log until they expire.
+
 ### Status changes
 
 | From          | To                                  |
@@ -115,7 +123,7 @@ Fields that can change are `title`, `status`, `priority`, `severity`, `assigneeI
 | `closed`      | `reopened`                          |
 | `reopened`    | `in_progress`, `resolved`, `closed` |
 
-Any other change gives `invalid_input`. Import `QUICKTIX_STATUS_TRANSITIONS` from `quicktix/server` to show only the valid choices in your interface.
+Any other change gives `invalid_input`. The rule is checked against the ticket as it is when the change is written, so two people cannot both move it from the same status. Import `QUICKTIX_STATUS_TRANSITIONS` from `quicktix/server` to show only the valid choices in your interface.
 
 ## Report server errors
 
@@ -192,8 +200,29 @@ The export and deletion methods do not check a role. Decide who may call them be
 
 Methods reject with a `QuickTixError`, which has a `code` and a matching `httpStatus`. Over HTTP, server faults are sent to `onInternalError` and callers see only a general message.
 
+## Limit how many requests arrive
+
+QuickTix limits the size of each request, not how many arrive. Anyone can reach the log and error routes without logging in, so put a limit in front of them. `admitRequest` runs before the body is read. Return `false` to answer with status 429.
+
+```ts
+import { createQuickTixServer } from "quicktix/server";
+
+import { resolveQuickTixCaller, storage } from "./your-app";
+import { rateLimiter } from "./your-rate-limiter";
+
+export const quickTixServer = createQuickTixServer({
+  storage,
+  resolveCaller: resolveQuickTixCaller,
+  admitRequest: (request) =>
+    rateLimiter.allow(request.headers.get("x-client-address") ?? "unknown"),
+});
+```
+
+Use an address that your own proxy sets. A header the caller can choose does not limit anyone.
+
 ## Your responsibilities
 
-- **Rate limiting:** QuickTix limits the size of each request, not how many arrive.
+- **Rate limiting:** see [above](#limit-how-many-requests-arrive).
+- **Separate customers:** staff see every ticket in the installation. If your app serves several organisations whose staff must not see each other's tickets, give each its own database or schema.
 - **CORS:** QuickTix sends no CORS headers. Add them if your frontend is on another origin.
 - **Schedules:** QuickTix starts no timers on the server.

@@ -50,7 +50,7 @@ A finished adapter returns the full `QuickTixStorageAdapter`. TypeScript lists t
 | -------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `quickTixInsertTicket(ticket)`               | Return `written`, or `conflict` if the `openFingerprint` is taken.                          |
 | `quickTixGetTicket(ticketId)`                | Return the ticket or `null`.                                                                |
-| `quickTixUpdateTicket(ticketId, changes)`    | Change only the given fields. Return `written`, `missing` or `conflict`.                    |
+| `quickTixUpdateTicket(update)`               | Change the ticket and add its history as one step. See below.                               |
 | `quickTixRecordTicketOccurrence(occurrence)` | Update the matching ticket in one atomic step. Return it, or `null`.                        |
 | `quickTixListTickets(query)`                 | Apply every filter that is present. Order by `createdAt`, then `ticketId`, both descending. |
 | `quickTixDeleteTicket(ticketId)`             | Delete the ticket and everything attached to it.                                            |
@@ -58,6 +58,8 @@ A finished adapter returns the full `QuickTixStorageAdapter`. TypeScript lists t
 ### Records attached to a ticket
 
 Each has an insert method and a list method. Lists are oldest first.
+
+The insert methods for comments and attachments also receive a history entry. Store both or neither. Return `written`, `duplicate` if the ID is already stored, or `missing` if the ticket does not exist. Store no history entry unless you return `written`.
 
 | Record      | Insert                               | List                               |
 | ----------- | ------------------------------------ | ---------------------------------- |
@@ -71,10 +73,11 @@ Each has an insert method and a list method. Lists are oldest first.
 | Method                                       | Must do                                                                         |
 | -------------------------------------------- | ------------------------------------------------------------------------------- |
 | `quickTixInsertIdentityLink(link)`           | Store the link unless the anonymous ID already has one. Return the stored link. |
+| `quickTixGetIdentityLink(anonymousId)`       | Return the link or `null`.                                                      |
 | `quickTixListLinkedAnonymousIds(userId)`     | Return every anonymous ID linked to the user.                                   |
 | `quickTixDeleteIdentityLinksForUser(userId)` | Delete the user's links.                                                        |
 
-## The three parts that are easy to get wrong
+## The four parts that are easy to get wrong
 
 ### 1. The open fingerprint must be unique
 
@@ -84,7 +87,18 @@ Each has an insert method and a list method. Lists are oldest first.
 
 `quickTixRecordTicketOccurrence` adds one to `occurrenceCount`, sets `lastOccurredAt` and `updatedAt`, and adds the user to `affectedUserIds` if they are not there yet. Do it in one statement. Reading, changing and writing back loses counts.
 
-### 3. Scopes have two conditions
+### 3. An update must check what it replaces
+
+`quickTixUpdateTicket` receives `ticketId`, `expected`, `changes` and `historyEntries`. In one atomic step, check that the ticket still has every value in `expected`, change only the fields in `changes`, and store the history entries. Return:
+
+- `written` when all of it is stored,
+- `stale` when a value differs from `expected`,
+- `missing` when there is no such ticket,
+- `conflict` when the new `openFingerprint` is taken.
+
+Store nothing at all unless you return `written`. `null` in `expected` must match a missing value, and lists must match as a whole. Use a transaction that locks the ticket, or a single statement. Without the check, two requests can both pass the rules for a status change and overwrite each other.
+
+### 4. Scopes have two conditions
 
 A scope describes one person. A record matches when either is true:
 
@@ -119,4 +133,4 @@ describeQuickTixAdapterConformance("Your database", async () =>
 );
 ```
 
-The suite uses Vitest. Run it against a real database: a fake one cannot show whether the unique rule and the atomic update hold.
+The suite uses Vitest. Run it against a real database: a fake one cannot show whether the unique rule and the atomic steps hold.

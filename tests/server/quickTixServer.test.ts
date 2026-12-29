@@ -97,11 +97,58 @@ describe("tickets and look-back trail", () => {
     ).rejects.toMatchObject({ code: "invalid_input" });
   });
 
+  it("keeps the trail when the first history entry cannot be stored", async () => {
+    const storage = createQuickTixMemoryAdapter();
+    storage.quickTixInsertTicketHistoryEntries = () =>
+      Promise.reject(new Error("disk full"));
+    const { server, onInternalError } = createTestServer({ storage });
+    await server.quickTixRecordLogEvents(ALICE, [
+      buildEventInput({ name: "clicked" }),
+    ]);
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    const { trail } = await server.quickTixGetTicket(SUPPORT, ticketId);
+    expect(trail).toHaveLength(1);
+    expect(onInternalError).toHaveBeenCalledOnce();
+  });
+
   it("honours the submission trigger", async () => {
     const { server } = createTestServer({ triggers: { userSubmitted: false } });
     await expect(
       server.quickTixCreateTicket(ALICE, TICKET_INPUT),
     ).rejects.toMatchObject({ code: "forbidden" });
+  });
+});
+
+describe("ticket ownership", () => {
+  const unidentified = { ...VISITOR, anonymousId: null };
+
+  it("rejects a ticket that nobody could read back", async () => {
+    const { server, storage } = createTestServer();
+    await expect(
+      server.quickTixCreateTicket(unidentified, TICKET_INPUT),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(await storage.quickTixListTickets({ limit: 1 })).toEqual([]);
+  });
+
+  it.each([ALICE, VISITOR])("lets %j read what they submit", async (caller) => {
+    const { server } = createTestServer();
+    const { ticketId } = await server.quickTixCreateTicket(
+      caller,
+      TICKET_INPUT,
+    );
+    const { ticket } = await server.quickTixGetTicket(caller, ticketId);
+    expect(ticket.ticketId).toBe(ticketId);
+  });
+
+  it("still accepts tickets and errors from systems", async () => {
+    const { server } = createTestServer();
+    const ticket = await server.quickTixCreateTicket(
+      QUICKTIX_SYSTEM_CALLER,
+      TICKET_INPUT,
+    );
+    expect(ticket.reporterUserId).toBeNull();
+    const report = await server.quickTixCaptureServerError(new Error("boom"));
+    expect(report.ticketId).not.toBeNull();
   });
 });
 
@@ -242,6 +289,144 @@ describe("ticket updates", () => {
   });
 });
 
+describe("simultaneous ticket updates", () => {
+  const CLOSE = { status: "closed" } as const;
+
+  it("lets only one of two conflicting transitions through", async () => {
+    const { server } = createTestServer();
+    const onUpdated = vi.fn();
+    server.quickTixOn("ticketUpdated", onUpdated);
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    const results = await Promise.allSettled([
+      server.quickTixUpdateTicket(SUPPORT, ticketId, CLOSE),
+      server.quickTixUpdateTicket(SUPPORT, ticketId, { status: "resolved" }),
+    ]);
+    expect(results).toMatchObject([
+      { status: "fulfilled" },
+      { status: "rejected", reason: { code: "invalid_input" } },
+    ]);
+    const { ticket, history } = await server.quickTixGetTicket(
+      SUPPORT,
+      ticketId,
+    );
+    expect(ticket.status).toBe("closed");
+    expect(history).toMatchObject([
+      { field: "created" },
+      { field: "status", previousValue: "open", nextValue: "closed" },
+    ]);
+    expect(onUpdated).toHaveBeenCalledOnce();
+  });
+
+  it("records the value that each update really replaced", async () => {
+    const { server } = createTestServer();
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    await Promise.all(
+      (["low", "high", "urgent"] as const).map((priority) =>
+        server.quickTixUpdateTicket(SUPPORT, ticketId, { priority }),
+      ),
+    );
+    const { ticket, history } = await server.quickTixGetTicket(
+      SUPPORT,
+      ticketId,
+    );
+    const changes = history?.filter((entry) => entry.field === "priority");
+    expect(changes).toHaveLength(3);
+    let replaced: unknown = "normal";
+    for (const { previousValue, nextValue } of changes ?? []) {
+      expect(previousValue).toBe(replaced);
+      replaced = nextValue;
+    }
+    expect(ticket.priority).toBe(replaced);
+  });
+
+  it("emits nothing when a change cannot be stored", async () => {
+    const storage = createQuickTixMemoryAdapter();
+    const { server } = createTestServer({ storage });
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    const fail = () => Promise.reject(new Error("disk full"));
+    storage.quickTixUpdateTicket = fail;
+    storage.quickTixInsertTicketComment = fail;
+    const listener = vi.fn();
+    server.quickTixOn("ticketUpdated", listener);
+    server.quickTixOn("ticketCommentAdded", listener);
+    for (const request of [
+      server.quickTixUpdateTicket(SUPPORT, ticketId, CLOSE),
+      server.quickTixAddComment(ALICE, ticketId, { body: "Hello" }),
+    ]) {
+      await expect(request).rejects.toMatchObject({ code: "storage_failure" });
+    }
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("gives up with a conflict when the ticket never settles", async () => {
+    const storage = createQuickTixMemoryAdapter();
+    storage.quickTixUpdateTicket = () => Promise.resolve("stale");
+    const { server } = createTestServer({ storage });
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    await expect(
+      server.quickTixUpdateTicket(SUPPORT, ticketId, CLOSE),
+    ).rejects.toMatchObject({ code: "conflict" });
+  });
+});
+
+describe("repeated comments and attachments", () => {
+  const comment = { commentId: "comment-1", body: "Any news?" };
+  const attachment = {
+    attachmentId: "attachment-1",
+    fileName: "screen.png",
+    url: "https://files.example/screen.png",
+    contentType: "image/png",
+    sizeBytes: 10,
+  };
+
+  it("stores one record and emits one event", async () => {
+    const { server } = createTestServer();
+    const onAdded = vi.fn();
+    server.quickTixOn("ticketCommentAdded", onAdded);
+    server.quickTixOn("ticketAttachmentAdded", onAdded);
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    const addComment = () =>
+      server.quickTixAddComment(ALICE, ticketId, comment);
+    const addAttachment = () =>
+      server.quickTixAddAttachment(ALICE, ticketId, attachment);
+    expect(await addComment()).toEqual(await addComment());
+    expect(await addAttachment()).toEqual(await addAttachment());
+    const details = await server.quickTixGetTicket(SUPPORT, ticketId);
+    expect(details.comments).toHaveLength(1);
+    expect(details.attachments).toHaveLength(1);
+    expect(details.history).toHaveLength(3);
+    expect(onAdded).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses an ID that belongs to something else", async () => {
+    const { server } = createTestServer();
+    const first = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    const second = await server.quickTixCreateTicket(BOB, TICKET_INPUT);
+    await server.quickTixAddComment(ALICE, first.ticketId, comment);
+    const conflicting = [
+      server.quickTixAddComment(BOB, second.ticketId, comment),
+      server.quickTixAddComment(SUPPORT, first.ticketId, comment),
+      server.quickTixAddComment(ALICE, first.ticketId, {
+        ...comment,
+        body: "Something else",
+      }),
+    ];
+    for (const request of conflicting) {
+      await expect(request).rejects.toMatchObject({ code: "conflict" });
+    }
+  });
+
+  it("reports a ticket that was deleted in the meantime", async () => {
+    const storage = createQuickTixMemoryAdapter();
+    storage.quickTixInsertTicketComment = () => Promise.resolve("missing");
+    const { server } = createTestServer({ storage });
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, TICKET_INPUT);
+    await expect(
+      server.quickTixAddComment(ALICE, ticketId, comment),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
 describe("error tickets", () => {
   const failAt = (id: number) => new TypeError(`Order ${id} is missing`);
   const captureSame = (
@@ -338,6 +523,56 @@ describe("privacy, retention and user data", () => {
     ]);
   });
 
+  it("redacts free text in every ticket field, on creation and later", async () => {
+    const { server, storage } = createTestServer();
+    const secret = "token=s3cr3t";
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, {
+      title: secret,
+      description: secret,
+      category: secret,
+      tags: [secret],
+      environment: { note: secret },
+    });
+    await server.quickTixUpdateTicket(SUPPORT, ticketId, {
+      title: `Again ${secret}`,
+      category: `Again ${secret}`,
+      tags: [`again ${secret}`],
+    });
+    await server.quickTixAddComment(ALICE, ticketId, { body: secret });
+    await server.quickTixAddAttachment(ALICE, ticketId, {
+      fileName: secret,
+      contentType: "text/plain",
+      sizeBytes: 1,
+      url: "/a",
+    });
+    const details = await server.quickTixGetTicket(SUPPORT, ticketId);
+    const stored = await storage.quickTixGetTicket(ticketId);
+    expect(JSON.stringify([details, stored])).not.toContain("s3cr3t");
+  });
+
+  it("applies the host's text redaction everywhere but to identities", async () => {
+    const { server } = createTestServer({
+      redactText: (text) => text.replaceAll("alice", "[NAME]"),
+    });
+    const { ticketId } = await server.quickTixCreateTicket(ALICE, {
+      title: "alice cannot pay",
+      description: "alice, token=s3cr3t",
+      environment: { page: "/alice" },
+    });
+    const { ticket } = await server.quickTixGetTicket(SUPPORT, ticketId);
+    expect(ticket).toMatchObject({
+      title: "[NAME] cannot pay",
+      description: `[NAME], token=${QUICKTIX_REDACTED_VALUE}`,
+      environment: { page: "/[NAME]" },
+      reporterUserId: "alice",
+    });
+    await server.quickTixCaptureServerError(new Error("alice failed"));
+    const [newest] = (await server.quickTixListTickets(SUPPORT)).tickets.filter(
+      ({ origin }) => origin === "server_error",
+    );
+    expect(newest?.title).toBe("Error: [NAME] failed");
+  });
+
   it("purges expired logs and can keep them forever", async () => {
     const { server } = createTestServer({ retention: { logDays: 1 } });
     await server.quickTixRecordLogEvents(ALICE, [
@@ -407,6 +642,25 @@ describe("privacy, retention and user data", () => {
     expect((await server.quickTixExportUserData("alice")).logEvents).toEqual(
       [],
     );
+  });
+});
+
+describe("anonymous IDs after login", () => {
+  it("stop giving access to a logged-out holder", async () => {
+    const { server } = createTestServer();
+    const { ticketId } = await server.quickTixCreateTicket(
+      VISITOR,
+      TICKET_INPUT,
+    );
+    await server.quickTixGetTicket(VISITOR, ticketId);
+    await server.quickTixLinkIdentity(ALICE);
+
+    await expect(
+      server.quickTixGetTicket(VISITOR, ticketId),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect((await server.quickTixListTickets(VISITOR)).tickets).toEqual([]);
+    const { ticket } = await server.quickTixGetTicket(ALICE, ticketId);
+    expect(ticket.ticketId).toBe(ticketId);
   });
 });
 

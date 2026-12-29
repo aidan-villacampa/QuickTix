@@ -93,6 +93,14 @@ describe("createQuickTixGithubIssueSync", () => {
     expect(JSON.stringify(readSentIssue())).not.toContain("alice");
   });
 
+  it("keeps secrets from error names out of the issue", async () => {
+    const { server } = createSyncedServer();
+    const error = new Error("synthetic");
+    error.name = "token=s3cr3t";
+    await server.quickTixCaptureServerError(error);
+    expect(JSON.stringify(readSentIssue())).not.toContain("s3cr3t");
+  });
+
   it.each([
     [
       "an error status",

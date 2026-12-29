@@ -1,6 +1,6 @@
 import type { QuickTixTicketStoredChanges } from "../adapters/QuickTixStorageAdapter";
+import { QUICKTIX_MAX_TICKET_UPDATE_ATTEMPTS } from "../shared/quickTixConstants";
 import { QuickTixError } from "../shared/QuickTixError";
-import { quickTixCreateIdentifier } from "../shared/quickTixIdentifiers";
 import type {
   QuickTixJsonValue,
   QuickTixTicket,
@@ -48,29 +48,29 @@ export async function quickTixApplyTicketChanges(
   ticketId: string,
   requestedChanges: unknown,
 ): Promise<QuickTixTicket | QuickTixTicketUserView> {
-  const requested = quickTixValidateTicketChanges(requestedChanges);
-  const ticket = await quickTixRequireVisibleTicket(context, caller, ticketId);
-  quickTixAssertMayChangeTicket(caller, requested);
-  const changes = selectActualChanges(ticket, requested);
-  if (Object.keys(changes).length === 0) {
-    return quickTixToTicketView(caller, ticket);
-  }
-  assertStatusTransition(ticket.status, changes.status);
-
-  const storedChanges = buildStoredChanges(context, ticket, changes);
-  await writeTicketChanges(context, ticketId, storedChanges);
-  const historyEntries = listChangedFields(changes).map(([field, nextValue]) =>
-    quickTixCreateHistoryEntry(context, caller, ticketId, {
-      field,
-      previousValue: ticket[field],
-      nextValue,
-    }),
+  const requested = quickTixValidateTicketChanges(
+    requestedChanges,
+    context.redactText,
   );
-  await context.storage.quickTixInsertTicketHistoryEntries(historyEntries);
-
-  const updated = { ...ticket, ...storedChanges };
-  await emitUpdate(context, ticket, updated, historyEntries);
-  return quickTixToTicketView(caller, updated);
+  // Another request can change the ticket between reading and writing it.
+  for (
+    let attempt = 0;
+    attempt < QUICKTIX_MAX_TICKET_UPDATE_ATTEMPTS;
+    attempt += 1
+  ) {
+    const ticket = await quickTixRequireVisibleTicket(
+      context,
+      caller,
+      ticketId,
+    );
+    quickTixAssertMayChangeTicket(caller, requested);
+    const updated = await tryChanges(context, caller, ticket, requested);
+    if (updated) return quickTixToTicketView(caller, updated);
+  }
+  throw new QuickTixError(
+    "conflict",
+    "The ticket keeps changing; try again later",
+  );
 }
 
 export async function quickTixAppendComment(
@@ -79,22 +79,27 @@ export async function quickTixAppendComment(
   ticketId: string,
   input: unknown,
 ): Promise<QuickTixTicketComment> {
-  const { body, visibility } = quickTixValidateCommentInput(input);
+  const content = quickTixValidateCommentInput(input, context.redactText);
   const ticket = await quickTixRequireVisibleTicket(context, caller, ticketId);
-  if (visibility === "internal" && !quickTixIsStaff(caller)) {
+  if (content.visibility === "internal" && !quickTixIsStaff(caller)) {
     throw new QuickTixError("forbidden", "Users may not write internal notes");
   }
   const comment: QuickTixTicketComment = {
-    commentId: quickTixCreateIdentifier(),
+    ...content,
     ticketId,
     authorId: caller.userId,
     authorRole: caller.role,
-    body,
-    visibility,
     createdAt: context.clock().toISOString(),
   };
-  await context.storage.quickTixInsertTicketComment(comment);
-  await recordAddition(context, caller, ticketId, "comment", comment.commentId);
+  const outcome = await context.storage.quickTixInsertTicketComment(
+    comment,
+    describeAddition(context, caller, ticketId, "comment", comment.commentId),
+  );
+  if (outcome === "duplicate") {
+    const stored = await context.storage.quickTixListTicketComments(ticketId);
+    return requireSameRecord(stored, comment);
+  }
+  if (outcome === "missing") throw ticketNotFound();
   await context.hooks.emit("ticketCommentAdded", { ticket, comment });
   return comment;
 }
@@ -105,25 +110,65 @@ export async function quickTixAppendAttachment(
   ticketId: string,
   input: unknown,
 ): Promise<QuickTixTicketAttachment> {
-  const metadata = quickTixValidateAttachmentInput(input);
+  const metadata = quickTixValidateAttachmentInput(input, context.redactText);
   const ticket = await quickTixRequireVisibleTicket(context, caller, ticketId);
   const attachment: QuickTixTicketAttachment = {
     ...metadata,
-    attachmentId: quickTixCreateIdentifier(),
     ticketId,
     uploadedById: caller.userId,
     createdAt: context.clock().toISOString(),
   };
-  await context.storage.quickTixInsertTicketAttachment(attachment);
-  await recordAddition(
-    context,
-    caller,
-    ticketId,
-    "attachment",
-    attachment.attachmentId,
+  const { attachmentId } = attachment;
+  const outcome = await context.storage.quickTixInsertTicketAttachment(
+    attachment,
+    describeAddition(context, caller, ticketId, "attachment", attachmentId),
   );
+  if (outcome === "duplicate") {
+    const stored =
+      await context.storage.quickTixListTicketAttachments(ticketId);
+    return requireSameRecord(stored, attachment);
+  }
+  if (outcome === "missing") throw ticketNotFound();
   await context.hooks.emit("ticketAttachmentAdded", { ticket, attachment });
   return attachment;
+}
+
+/** Returns the resulting ticket, or `null` if it changed since it was read. */
+async function tryChanges(
+  context: QuickTixServerContext,
+  caller: QuickTixCaller,
+  ticket: QuickTixTicket,
+  requested: QuickTixTicketChanges,
+): Promise<QuickTixTicket | null> {
+  const requestedFields = selectActualChanges(ticket, requested);
+  if (Object.keys(requestedFields).length === 0) return ticket;
+  assertStatusTransition(ticket.status, requestedFields.status);
+
+  const { ticketId } = ticket;
+  const changedFields = listChangedFields(requestedFields);
+  const changes = buildStoredChanges(context, ticket, requestedFields);
+  const historyEntries = changedFields.map(([field, nextValue]) =>
+    quickTixCreateHistoryEntry(context, caller, ticketId, {
+      field,
+      previousValue: ticket[field],
+      nextValue,
+    }),
+  );
+  const outcome = await context.storage.quickTixUpdateTicket({
+    ticketId,
+    // Only these fields, so that unrelated changes never get in the way.
+    expected: Object.fromEntries(
+      changedFields.map(([field]) => [field, ticket[field]]),
+    ),
+    changes,
+    historyEntries,
+  });
+  if (outcome === "stale") return null;
+  assertWritten(outcome);
+
+  const updated = { ...ticket, ...changes };
+  await emitUpdate(context, ticket, updated, historyEntries);
+  return updated;
 }
 
 function selectActualChanges(
@@ -173,21 +218,36 @@ function buildStoredChanges(
   return { ...changes, openFingerprint, updatedAt };
 }
 
-async function writeTicketChanges(
-  context: QuickTixServerContext,
-  ticketId: string,
-  changes: QuickTixTicketStoredChanges,
-): Promise<void> {
-  const outcome = await context.storage.quickTixUpdateTicket(ticketId, changes);
-  if (outcome === "missing") {
-    throw new QuickTixError("not_found", "Ticket not found");
-  }
+function assertWritten(outcome: "written" | "missing" | "conflict"): void {
+  if (outcome === "missing") throw ticketNotFound();
   if (outcome === "conflict") {
     throw new QuickTixError(
       "conflict",
       "Another open ticket already tracks this error",
     );
   }
+}
+
+function ticketNotFound(): QuickTixError {
+  return new QuickTixError("not_found", "Ticket not found");
+}
+
+/**
+ * Finds what an earlier attempt of the same request stored. An ID that belongs
+ * to anything else is refused without revealing what it belongs to.
+ */
+function requireSameRecord<StoredRecord extends { createdAt: string }>(
+  stored: StoredRecord[],
+  requested: StoredRecord,
+): StoredRecord {
+  const { createdAt, ...content } = requested;
+  const match = stored.find((record) =>
+    Object.entries(content).every(
+      ([field, value]) => record[field as keyof StoredRecord] === value,
+    ),
+  );
+  if (match) return match;
+  throw new QuickTixError("conflict", "This ID is already in use");
 }
 
 async function emitUpdate(
@@ -204,15 +264,13 @@ async function emitUpdate(
   });
 }
 
-function recordAddition(
+function describeAddition(
   context: QuickTixServerContext,
   caller: QuickTixCaller,
   ticketId: string,
   field: "comment" | "attachment",
   recordId: string,
-): Promise<void> {
+): QuickTixTicketHistoryEntry {
   const change = { field, previousValue: null, nextValue: recordId };
-  return context.storage.quickTixInsertTicketHistoryEntries([
-    quickTixCreateHistoryEntry(context, caller, ticketId, change),
-  ]);
+  return quickTixCreateHistoryEntry(context, caller, ticketId, change);
 }

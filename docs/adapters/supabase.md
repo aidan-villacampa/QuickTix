@@ -7,9 +7,11 @@ Works through Supabase's REST API with `@supabase/supabase-js` version 2 or late
 Run these two files in order, in the SQL editor or as migrations:
 
 1. `node_modules/quicktix/schema/postgres.sql` creates the tables.
-2. `node_modules/quicktix/schema/supabase.sql` locks them down and adds one function.
+2. `node_modules/quicktix/schema/supabase.sql` locks them down and adds four functions.
 
 Run both. Without the second file, the tables may be reachable with your public key.
+
+When you upgrade QuickTix, run the second file again before you deploy the new version. Both files are safe to run more than once.
 
 ## 2. Create the adapter
 
@@ -61,4 +63,11 @@ On the client, send the token with [`getHeaders`](../client-sdk.md#send-an-autho
 
 Row level security is on with no policies, and the `anon` and `authenticated` roles have no privileges. Only your server can reach the tables, and QuickTix applies the access rules there.
 
-The function `quicktix_record_ticket_occurrence` counts repeated errors in one step, which the REST API cannot do by itself. Only `service_role` may run it.
+The REST API sends one statement per request, so writes that must happen as one step use functions. Only `service_role` may run them.
+
+| Function                            | Does as one step                                    |
+| ----------------------------------- | --------------------------------------------------- |
+| `quicktix_update_ticket`            | Checks and changes a ticket, and adds its history.  |
+| `quicktix_insert_ticket_comment`    | Adds a comment and its history entry.               |
+| `quicktix_insert_ticket_attachment` | Adds an attachment and its history entry.           |
+| `quicktix_record_ticket_occurrence` | Counts a repeated error and adds the affected user. |

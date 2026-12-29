@@ -50,6 +50,8 @@ export const QUICKTIX_MAX_JSON_ENTRIES = 100;
 export const QUICKTIX_MAX_JSON_STRING_LENGTH = 8_000;
 export const QUICKTIX_TRUNCATED_VALUE = "[TRUNCATED]";
 export const QUICKTIX_REDACTED_VALUE = "[REDACTED]";
+/** Extra text read before truncating, so that a cut cannot hide a secret. */
+export const QUICKTIX_REDACTION_LOOKAHEAD_LENGTH = 4_000;
 
 export const QUICKTIX_MIN_CARD_DIGITS = 13;
 export const QUICKTIX_MAX_CARD_DIGITS = 19;
@@ -58,6 +60,7 @@ export const QUICKTIX_LUHN_DOUBLED_DIGIT_LIMIT = 9;
 
 export const QUICKTIX_FINGERPRINT_STACK_FRAMES = 3;
 export const QUICKTIX_MAX_DUPLICATE_RESOLUTION_ATTEMPTS = 3;
+export const QUICKTIX_MAX_TICKET_UPDATE_ATTEMPTS = 10;
 
 export const QUICKTIX_UUID_BYTE_LENGTH = 16;
 export const QUICKTIX_HEX_RADIX = 16;
@@ -95,6 +98,12 @@ export const QUICKTIX_DEFAULT_FLUSH_INTERVAL_MILLISECONDS = 5_000;
 export const QUICKTIX_MAX_FLUSH_RETRY_MILLISECONDS = 60_000;
 export const QUICKTIX_FLUSH_BACKOFF_FACTOR = 2;
 export const QUICKTIX_CLIENT_FLUSH_BATCH_SIZE = 50;
+export const QUICKTIX_CLIENT_MAX_BATCH_BYTES = 524_288;
+/** Browsers refuse more than 64 KiB in total while a page closes. */
+export const QUICKTIX_CLIENT_PAGE_CLOSE_BYTES = 60_000;
+/** Room for everything in a request besides its events. */
+export const QUICKTIX_CLIENT_REQUEST_OVERHEAD_BYTES = 4_096;
+export const QUICKTIX_REFUSED_BATCH_DIVISOR = 2;
 export const QUICKTIX_DEFAULT_CLIENT_MAX_BUFFERED_EVENTS = 500;
 export const QUICKTIX_CLIENT_ERROR_REPORT_COOLDOWN_MILLISECONDS = 60_000;
 export const QUICKTIX_CLIENT_MAX_TRACKED_ERROR_REPORTS = 100;

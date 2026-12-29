@@ -3,7 +3,10 @@ import type {
   QuickTixTicketPosition,
   QuickTixTicketQuery,
 } from "../adapters/QuickTixStorageAdapter";
-import { QUICKTIX_MAX_TICKET_PAGE_SIZE } from "../shared/quickTixConstants";
+import {
+  QUICKTIX_MAX_TICKET_PAGE_SIZE,
+  QUICKTIX_MAX_TICKET_UPDATE_ATTEMPTS,
+} from "../shared/quickTixConstants";
 import { QuickTixError } from "../shared/QuickTixError";
 import type {
   QuickTixIdentityLink,
@@ -126,9 +129,39 @@ async function removeFromAffectedUsers(
   userId: string,
 ): Promise<void> {
   const tickets = await listAllTickets(context, { affectedUserId: userId });
-  for (const { ticketId, affectedUserIds } of tickets) {
-    await context.storage.quickTixUpdateTicket(ticketId, {
-      affectedUserIds: affectedUserIds.filter((id) => id !== userId),
-    });
+  for (const ticket of tickets) {
+    await removeAffectedUser(context, ticket, userId);
   }
+}
+
+/** Starts again when the error happens to someone else at the same moment. */
+async function removeAffectedUser(
+  { storage }: QuickTixServerContext,
+  ticket: QuickTixTicket,
+  userId: string,
+): Promise<void> {
+  const { ticketId } = ticket;
+  let current: QuickTixTicket | null = ticket;
+  for (
+    let attempt = 0;
+    current && attempt < QUICKTIX_MAX_TICKET_UPDATE_ATTEMPTS;
+    attempt += 1
+  ) {
+    const { affectedUserIds } = current;
+    const outcome = await storage.quickTixUpdateTicket({
+      ticketId,
+      expected: { affectedUserIds },
+      changes: {
+        affectedUserIds: affectedUserIds.filter((id) => id !== userId),
+      },
+      historyEntries: [],
+    });
+    if (outcome !== "stale") return;
+    current = await storage.quickTixGetTicket(ticketId);
+  }
+  if (!current) return;
+  throw new QuickTixError(
+    "conflict",
+    "A ticket keeps changing; run the deletion again",
+  );
 }

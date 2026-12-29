@@ -11,6 +11,7 @@ import {
 import {
   QUICKTIX_ANONYMOUS_ID_HEADER,
   QUICKTIX_ANONYMOUS_ID_STORAGE_KEY,
+  QUICKTIX_MAX_REQUEST_BODY_BYTES,
   QUICKTIX_REDACTED_VALUE,
 } from "../../src/shared/quickTixConstants";
 import type { QuickTixLogEventInput } from "../../src/shared/quickTixTypes";
@@ -133,6 +134,15 @@ describe("logging and delivery", () => {
     expect(sentEvents().map((event) => event.name)).toEqual(["b", "c"]);
   });
 
+  it("reports a full buffer once until sending works again", async () => {
+    const { client, onInternalError } = startClient({ maxBufferedEvents: 1 });
+    for (const name of ["a", "b", "c"]) client.quickTixLogEvent(name);
+    expect(onInternalError).toHaveBeenCalledOnce();
+    await client.quickTixFlush();
+    for (const name of ["d", "e"]) client.quickTixLogEvent(name);
+    expect(onInternalError).toHaveBeenCalledTimes(2);
+  });
+
   it("applies the host's scrubber and survives one that throws", async () => {
     const { client, sentEvents, onInternalError } = startClient({
       redact: (event) => {
@@ -174,6 +184,249 @@ describe("logging and delivery", () => {
     client.quickTixLogEvent("private mode");
     await client.quickTixFlush();
     expect(requests[0]?.headers[QUICKTIX_ANONYMOUS_ID_HEADER]).toBeTruthy();
+  });
+});
+
+describe("request sizes", () => {
+  const measureBody = ({ body }: QuickTixTransportRequest) =>
+    new TextEncoder().encode(JSON.stringify(body)).byteLength;
+  const hidePage = () => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const listNames = (count: number) =>
+    Array.from({ length: count }, (_, index) => `event ${index}`);
+  const logAll = (client: QuickTixClient, names: string[], text: string) => {
+    for (const name of names) {
+      client.quickTixLogEvent(name, { a: text, b: text, c: text });
+    }
+  };
+
+  it.each([
+    ["plain", "x"],
+    ["multibyte", "漢"],
+    ["escaped", "\n"],
+  ])("keeps every batch of %s text acceptable", async (_, character) => {
+    const { client, requests, sentEvents, onInternalError } = startClient();
+    const names = listNames(50);
+    logAll(client, names, character.repeat(8_000));
+    await client.quickTixFlush();
+    for (const request of requests) {
+      expect(measureBody(request)).toBeLessThan(
+        QUICKTIX_MAX_REQUEST_BODY_BYTES,
+      );
+    }
+    expect(sentEvents().map((event) => event.name)).toEqual(names);
+    expect(onInternalError).not.toHaveBeenCalled();
+  });
+
+  it("adapts to a proxy that allows less than the server", async () => {
+    const { client, requests, respond, sentEvents, onInternalError } =
+      startClient();
+    const limit = 100_000;
+    respond.mockImplementation((request) => ({
+      status: measureBody(request) > limit ? 413 : 202,
+      body: null,
+    }));
+    const names = listNames(20);
+    logAll(client, names, "x".repeat(8_000));
+    await client.quickTixFlush();
+    const accepted = requests.filter(
+      (request) => measureBody(request) <= limit,
+    );
+    const acceptedNames = accepted.flatMap((request) =>
+      (request.body?.["events"] as unknown as QuickTixLogEventInput[]).map(
+        (event) => event.name,
+      ),
+    );
+    expect(acceptedNames).toEqual(names);
+    expect(sentEvents().length).toBeGreaterThan(names.length);
+    expect(onInternalError).not.toHaveBeenCalled();
+  });
+
+  it("drops only the single event that is refused", async () => {
+    const { client, respond, sentEvents, onInternalError } = startClient();
+    respond.mockImplementation((request) => ({
+      status: JSON.stringify(request.body).includes("huge") ? 413 : 202,
+      body: null,
+    }));
+    for (const name of ["before", "huge", "after"])
+      client.quickTixLogEvent(name);
+    await client.quickTixFlush();
+    expect(sentEvents().at(-1)?.name).toBe("after");
+    expect(onInternalError).toHaveBeenCalledOnce();
+    expect(onInternalError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "payload_too_large" }),
+    );
+  });
+
+  it("drops an event that no request could hold", async () => {
+    const { client, requests, onInternalError } = startClient();
+    const texts = Array.from({ length: 100 }, () => "漢".repeat(8_000));
+    client.quickTixLogEvent("impossible", { texts });
+    await client.quickTixFlush();
+    expect(requests).toEqual([]);
+    expect(onInternalError).toHaveBeenCalledOnce();
+  });
+
+  it("stays within the browser's limit when the page closes", async () => {
+    vi.useFakeTimers();
+    const { client, requests, sentEvents } = startClient();
+    const names = listNames(10);
+    logAll(client, names, "x".repeat(8_000));
+    hidePage();
+    const closing = [...requests];
+    const total = closing.reduce((sum, item) => sum + measureBody(item), 0);
+    expect(closing.length).toBeGreaterThan(0);
+    expect(total).toBeLessThan(64 * 1_024);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sentEvents().map((event) => event.name)).toEqual(names);
+  });
+
+  it("keeps events that a closing page could not hand over", async () => {
+    vi.useFakeTimers();
+    const { client, respond, sentEvents } = startClient();
+    respond.mockImplementationOnce(() => {
+      throw new TypeError("keepalive quota");
+    });
+    client.quickTixLogEvent("kept");
+    hidePage();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const [failed, retried] = sentEvents();
+    expect(retried?.eventId).toBe(failed?.eventId);
+  });
+});
+
+describe("switching users", () => {
+  const readUsers = (requests: QuickTixTransportRequest[]) =>
+    requests
+      .filter((request) => request.path === "/log-events")
+      .map((request) => request.body?.["expectedUserId"] ?? null);
+
+  it("never sends one user's events after another logs in", async () => {
+    const { client, respond, sentEvents } = startClient();
+    await client.quickTixIdentifyUser("alice");
+    client.quickTixLogEvent("alice_private_event");
+    respond.mockImplementationOnce(() => {
+      throw new TypeError("offline");
+    });
+    await client.quickTixFlush();
+    expect(sentEvents()).toHaveLength(1);
+
+    await client.quickTixIdentifyUser("bob");
+    client.quickTixLogEvent("bob_event");
+    await client.quickTixFlush();
+    expect(sentEvents().map((event) => event.name)).toEqual([
+      "alice_private_event",
+      "bob_event",
+    ]);
+  });
+
+  it("does not retry a batch that was in flight during the switch", async () => {
+    const failures: ((error: Error) => void)[] = [];
+    const requests: QuickTixTransportRequest[] = [];
+    const { client } = startClient({
+      transport: (request) => {
+        requests.push(request);
+        if (request.path === "/identity") {
+          return Promise.resolve({ status: 200, body: {} });
+        }
+        return new Promise((_, reject) => {
+          failures.push(reject);
+        });
+      },
+    });
+    await client.quickTixIdentifyUser("alice");
+    client.quickTixLogEvent("alice_private_event");
+    const flushed = client.quickTixFlush();
+    await client.quickTixIdentifyUser("bob");
+    failures[0]?.(new TypeError("offline"));
+    await flushed;
+    await client.quickTixFlush();
+    expect(readUsers(requests)).toEqual(["alice"]);
+  });
+
+  it("names the user the events belong to, also for earlier ones", async () => {
+    const { client, requests } = startClient();
+    client.quickTixLogEvent("before login");
+    await client.quickTixFlush();
+    client.quickTixLogEvent("still before login");
+    await client.quickTixIdentifyUser("alice");
+    await client.quickTixFlush();
+    expect(readUsers(requests)).toEqual([null, "alice"]);
+    const ids = requests.map(
+      (request) => request.headers[QUICKTIX_ANONYMOUS_ID_HEADER],
+    );
+    expect(new Set(ids).size).toBe(1);
+  });
+
+  it("does not report an error or ticket as the next user's", async () => {
+    const { client, paths } = startClient();
+    await client.quickTixIdentifyUser("alice");
+    const ticket = client.quickTixSubmitTicket({
+      title: "Help",
+      description: "Please",
+    });
+    const report = client.quickTixReportError(new Error("boom"));
+    const switched = client.quickTixIdentifyUser("bob");
+    await expect(ticket).rejects.toMatchObject({ code: "conflict" });
+    expect(await report).toEqual({ ticketId: null, grouped: false });
+    expect(await switched).toBe(true);
+    expect(paths()).not.toContain("/tickets");
+    expect(paths()).not.toContain("/error-reports");
+  });
+
+  it("keeps a login that happens while a reset is still sending", async () => {
+    const { client, requests } = startClient();
+    await client.quickTixIdentifyUser("alice");
+    client.quickTixLogEvent("last");
+    const reset = client.quickTixResetIdentity();
+    await Promise.all([reset, client.quickTixIdentifyUser("bob")]);
+    client.quickTixLogEvent("bob_event");
+    await client.quickTixFlush();
+    const linked = requests.filter((request) => request.path === "/identity");
+    const [, bobLink] = linked;
+    expect(requests.at(-1)?.body).toMatchObject({ expectedUserId: "bob" });
+    expect(requests.at(-1)?.headers).toEqual(bobLink?.headers);
+  });
+
+  it("ignores a late conflict from a user who has left", async () => {
+    const answers: ((response: QuickTixTransportResponse) => void)[] = [];
+    const { client, onInternalError } = startClient({
+      transport: () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    });
+    const alice = client.quickTixIdentifyUser("alice");
+    const bob = client.quickTixIdentifyUser("bob");
+    const bobId = localStorage.getItem(QUICKTIX_ANONYMOUS_ID_STORAGE_KEY);
+    answers[1]?.({ status: 200, body: {} });
+    answers[0]?.({ status: 409, body: { error: { code: "conflict" } } });
+    expect(await bob).toBe(true);
+    expect(await alice).toBe(false);
+    expect(onInternalError).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(QUICKTIX_ANONYMOUS_ID_STORAGE_KEY)).toBe(bobId);
+  });
+
+  it("follows a logout in another tab", async () => {
+    const tabA = startClient();
+    const tabB = startClient();
+    await tabA.client.quickTixIdentifyUser("alice");
+    await tabB.client.quickTixIdentifyUser("alice");
+    tabB.client.quickTixLogEvent("alice_private_event");
+    await tabA.client.quickTixResetIdentity();
+
+    await tabB.client.quickTixFlush();
+    expect(tabB.sentEvents()).toEqual([]);
+    await tabB.client.quickTixListTickets();
+    const newId = localStorage.getItem(QUICKTIX_ANONYMOUS_ID_STORAGE_KEY);
+    expect(tabB.requests.at(-1)?.headers).toEqual({
+      [QUICKTIX_ANONYMOUS_ID_HEADER]: newId,
+    });
+    tabB.client.quickTixLogEvent("next visitor");
+    await tabB.client.quickTixFlush();
+    expect(readUsers(tabB.requests)).toEqual([null]);
   });
 });
 

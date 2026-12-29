@@ -24,7 +24,6 @@ import { QuickTixError } from "../../shared/QuickTixError";
 import type {
   QuickTixIdentityScope,
   QuickTixStorageAdapter,
-  QuickTixTicketOccurrence,
   QuickTixTicketQuery,
 } from "../QuickTixStorageAdapter";
 import {
@@ -36,16 +35,20 @@ import {
   type QuickTixTicketWriteMethods,
 } from "../shared/quickTixAdapterMethods";
 import {
+  quickTixCreatePostgresDialect,
+  quickTixCreatePostgresWrites,
+} from "../shared/quickTixPostgresStorage";
+import {
   QUICKTIX_IDENTITY_LINK_DEFINITION,
   QUICKTIX_LOG_EVENT_DEFINITION,
   QUICKTIX_TICKET_DEFINITION,
-  quickTixHasErrorCode,
   quickTixListFields,
   quickTixReadRecord,
   quickTixSplitIntoChunks,
   quickTixWithNativeDates,
   type QuickTixRecordDefinition,
 } from "../shared/quickTixRecordDefinitions";
+import type { QuickTixSqlWrites } from "../shared/quickTixSqlDialect";
 import {
   quickTixIdentityLinksTable,
   quickTixLogEventsTable,
@@ -59,15 +62,13 @@ import {
 /** Any Drizzle PostgreSQL database, whatever its driver or schema. */
 export type QuickTixDrizzleDatabase = Pick<
   PgDatabase<PgQueryResultHKT>,
-  "select" | "insert" | "update" | "delete"
+  "select" | "insert" | "delete" | "execute"
 >;
 
 export interface QuickTixDrizzleAdapterConfig {
   /** The host app's existing Drizzle database. */
   database: QuickTixDrizzleDatabase;
 }
-
-const UNIQUE_VIOLATION_CODES = ["23505"];
 
 const TICKET_RECORD_TABLES: PgTable[] = [
   quickTixTicketTrailEventsTable,
@@ -83,13 +84,31 @@ const TICKET_RECORD_TABLES: PgTable[] = [
 export function createQuickTixDrizzleAdapter({
   database,
 }: QuickTixDrizzleAdapterConfig): QuickTixStorageAdapter {
+  const writes = quickTixCreatePostgresWrites(createDialect(database));
   return {
     ...createLogEventMethods(database),
     ...createTicketReadMethods(database),
-    ...createTicketWriteMethods(database),
-    ...quickTixCreateTicketRecordMethods(createRecordAccess(database)),
+    ...createTicketWriteMethods(database, writes),
+    ...quickTixCreateTicketRecordMethods(createRecordAccess(database, writes)),
     ...createIdentityMethods(database),
   };
+}
+
+/**
+ * Runs whole statements, because not every Drizzle driver has transactions.
+ * Some drivers return the rows themselves and others an object holding them.
+ */
+function createDialect(database: QuickTixDrizzleDatabase) {
+  return quickTixCreatePostgresDialect(async (text, parameters) => {
+    const chunks = text.split(/(\$\d+)/).map((chunk) => {
+      const position = /^\$(\d+)$/.exec(chunk)?.[1];
+      if (position === undefined) return sql.raw(chunk);
+      return sql`${sql.param(parameters[Number(position) - 1])}`;
+    });
+    const result: unknown = await database.execute(sql.join(chunks));
+    const { rows = result } = result as { rows?: unknown };
+    return { rows: rows as Record<string, unknown>[], affectedRows: 0 };
+  });
 }
 
 function createLogEventMethods(
@@ -154,6 +173,7 @@ function createTicketReadMethods(
 
 function createTicketWriteMethods(
   database: QuickTixDrizzleDatabase,
+  { updateTicket, recordOccurrence }: QuickTixSqlWrites,
 ): QuickTixTicketWriteMethods {
   const table = quickTixTicketsTable;
   return {
@@ -166,22 +186,8 @@ function createTicketWriteMethods(
         .returning({ ticketId: table.ticketId });
       return inserted.length > 0 ? "written" : "conflict";
     },
-    async quickTixUpdateTicket(ticketId, changes) {
-      try {
-        const updated = await database
-          .update(table)
-          .set(quickTixWithNativeDates(QUICKTIX_TICKET_DEFINITION, changes))
-          .where(eq(table.ticketId, ticketId))
-          .returning({ ticketId: table.ticketId });
-        return updated.length > 0 ? "written" : "missing";
-      } catch (error) {
-        if (quickTixHasErrorCode(error, UNIQUE_VIOLATION_CODES))
-          return "conflict";
-        throw error;
-      }
-    },
-    quickTixRecordTicketOccurrence: (occurrence) =>
-      recordOccurrence(database, occurrence),
+    quickTixUpdateTicket: updateTicket,
+    quickTixRecordTicketOccurrence: recordOccurrence,
     // Foreign keys delete everything attached to the ticket.
     async quickTixDeleteTicket(ticketId) {
       await database.delete(table).where(eq(table.ticketId, ticketId));
@@ -191,8 +197,10 @@ function createTicketWriteMethods(
 
 function createRecordAccess(
   database: QuickTixDrizzleDatabase,
+  { insertWithHistory }: QuickTixSqlWrites,
 ): QuickTixTicketRecordAccess {
   return {
+    insertWithHistory,
     insert: (definition, records) =>
       insertRecords(database, findTable(definition), definition, records),
     async listForTicket(definition, ticketId, orderFields) {
@@ -233,16 +241,20 @@ function createIdentityMethods(
   database: QuickTixDrizzleDatabase,
 ): QuickTixIdentityMethods {
   const table = quickTixIdentityLinksTable;
+  const findLink = async (anonymousId: string) => {
+    const rows = await database
+      .select()
+      .from(table)
+      .where(eq(table.anonymousId, anonymousId));
+    return readRows(QUICKTIX_IDENTITY_LINK_DEFINITION, rows)[0] ?? null;
+  };
   return {
+    quickTixGetIdentityLink: findLink,
     async quickTixInsertIdentityLink(link) {
       await insertRecords(database, table, QUICKTIX_IDENTITY_LINK_DEFINITION, [
         link,
       ]);
-      const rows = await database
-        .select()
-        .from(table)
-        .where(eq(table.anonymousId, link.anonymousId));
-      const [stored] = readRows(QUICKTIX_IDENTITY_LINK_DEFINITION, rows);
+      const stored = await findLink(link.anonymousId);
       if (stored) return stored;
       throw new QuickTixError(
         "storage_failure",
@@ -334,25 +346,4 @@ function buildTicketCondition(query: QuickTixTicketQuery): SQL | undefined {
 
 function listContains(column: PgColumn, value: string): SQL {
   return sql`${column} @> jsonb_build_array(${value}::text)`;
-}
-
-async function recordOccurrence(
-  database: QuickTixDrizzleDatabase,
-  { openFingerprint, affectedUserId, occurredAt }: QuickTixTicketOccurrence,
-) {
-  const table = quickTixTicketsTable;
-  const column = table.affectedUserIds;
-  const rows = await database
-    .update(table)
-    .set({
-      occurrenceCount: sql`${table.occurrenceCount} + 1`,
-      lastOccurredAt: new Date(occurredAt),
-      updatedAt: new Date(occurredAt),
-      ...(affectedUserId !== null && {
-        affectedUserIds: sql`CASE WHEN ${listContains(column, affectedUserId)} THEN ${column} ELSE ${column} || jsonb_build_array(${affectedUserId}::text) END`,
-      }),
-    })
-    .where(eq(table.openFingerprint, openFingerprint))
-    .returning();
-  return readRows(QUICKTIX_TICKET_DEFINITION, rows)[0] ?? null;
 }

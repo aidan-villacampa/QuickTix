@@ -1,5 +1,3 @@
-import { QUICKTIX_ROUTE_IDENTITY } from "../shared/quickTixConstants";
-import { QuickTixError } from "../shared/QuickTixError";
 import { quickTixInstallCapture } from "./capture/quickTixInstallCapture";
 import {
   createQuickTixClientRuntime,
@@ -13,6 +11,7 @@ import {
   createQuickTixErrorReporter,
   type QuickTixErrorReporter,
 } from "./quickTixErrorReporter";
+import { createQuickTixIdentityMethods } from "./quickTixIdentityMethods";
 import { createQuickTixTicketRequests } from "./quickTixTicketRequests";
 
 /**
@@ -28,7 +27,7 @@ export function createQuickTixClient(
   const contain = createContainment(runtime);
   const stopCapture = startCapture(config, runtime, errorReporter, contain);
   return {
-    ...createIdentityMethods(runtime),
+    ...createQuickTixIdentityMethods(runtime),
     ...createQuickTixTicketRequests(runtime),
     quickTixLogEvent(name, data = {}) {
       contain(() => {
@@ -91,46 +90,4 @@ function startCapture(
     removeCapture();
     document.removeEventListener("visibilitychange", onPageHidden);
   };
-}
-
-function createIdentityMethods(
-  runtime: QuickTixClientRuntime,
-): Pick<QuickTixClient, "quickTixIdentifyUser" | "quickTixResetIdentity"> {
-  const { buffer, identity, sendRequest, reportInternalError } = runtime;
-  let identifiedUserId: string | null = null;
-  const linkUser = (userId: string) =>
-    sendRequest({
-      method: "POST",
-      path: `/${QUICKTIX_ROUTE_IDENTITY}`,
-      body: { userId },
-    });
-  return {
-    async quickTixIdentifyUser(userId) {
-      if (userId === identifiedUserId) return true;
-      try {
-        await linkUser(userId).catch((error: unknown) => {
-          if (!isIdentityConflict(error)) throw error;
-          // Someone else used this browser and logged out without a reset.
-          identity.rotate();
-          return linkUser(userId);
-        });
-        identifiedUserId = userId;
-        return true;
-      } catch (error) {
-        reportInternalError(error);
-        return false;
-      }
-    },
-    async quickTixResetIdentity() {
-      await buffer.flush();
-      // Events that could not be sent must not follow the next visitor.
-      buffer.clear();
-      identity.rotate();
-      identifiedUserId = null;
-    },
-  };
-}
-
-function isIdentityConflict(error: unknown): boolean {
-  return error instanceof QuickTixError && error.code === "conflict";
 }

@@ -6,16 +6,59 @@ import {
   quickTixCreateMongodbIndexes,
 } from "../../src/adapters/mongodb";
 import {
+  buildTestHistoryEntry,
   buildTestLogEvent,
   buildTestTicket,
+  buildTestUpdate,
   describeQuickTixAdapterConformance,
 } from "./quickTixAdapterConformance";
+import { createFakeMongodbDatabase } from "./quickTixMongodbTestDatabase";
 
 const DUPLICATE_KEY = 11_000;
 
 function createStubDatabase(methods: Record<string, unknown>) {
   return { collection: () => methods } as unknown as Db;
 }
+
+describeQuickTixAdapterConformance("mongodb (fake database)", () => {
+  const { database } = createFakeMongodbDatabase();
+  return Promise.resolve(createQuickTixMongodbAdapter({ database }));
+});
+
+describe("mongodb records that could not be moved", () => {
+  it("stay readable and are moved by the next write", async () => {
+    const { database, listDocuments } = createFakeMongodbDatabase();
+    const adapter = createQuickTixMongodbAdapter({ database });
+    await adapter.quickTixInsertTicket(buildTestTicket());
+    const history = listDocuments("quicktix_ticket_history");
+    const push = vi.spyOn(history, "push").mockImplementationOnce(() => {
+      throw new Error("connection lost");
+    });
+    const write = (historyId: string, title: string) =>
+      adapter.quickTixUpdateTicket(
+        buildTestUpdate({
+          changes: { title },
+          historyEntries: [buildTestHistoryEntry({ historyId })],
+        }),
+      );
+    const listIds = async () => {
+      const entries =
+        await adapter.quickTixListTicketHistoryEntries("ticket-1");
+      return entries.map((entry) => entry.historyId);
+    };
+
+    expect(await write("history-1", "first")).toBe("written");
+    expect(push).toHaveBeenCalledOnce();
+    expect(history).toHaveLength(0);
+    expect(await listIds()).toEqual(["history-1"]);
+
+    expect(await write("history-2", "second")).toBe("written");
+    expect(history).toHaveLength(2);
+    expect(await listIds()).toEqual(["history-1", "history-2"]);
+    const [ticket] = listDocuments("quicktix_tickets");
+    expect(ticket?.["pendingRecords"]).toEqual([]);
+  });
+});
 
 describe("mongodb adapter operations", () => {
   it("ignores repeated events but not other write failures", async () => {

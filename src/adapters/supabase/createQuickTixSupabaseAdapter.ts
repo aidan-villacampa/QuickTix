@@ -3,12 +3,17 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   QUICKTIX_STORAGE_INSERT_CHUNK_SIZE,
   QUICKTIX_STORAGE_READ_PAGE_SIZE,
+  QUICKTIX_TABLE_TICKET_ATTACHMENTS,
+  QUICKTIX_TABLE_TICKET_COMMENTS,
 } from "../../shared/quickTixConstants";
 import { QuickTixError } from "../../shared/QuickTixError";
 import type {
   QuickTixIdentityScope,
+  QuickTixRecordOutcome,
   QuickTixStorageAdapter,
   QuickTixTicketQuery,
+  QuickTixTicketUpdate,
+  QuickTixUpdateOutcome,
 } from "../QuickTixStorageAdapter";
 import {
   quickTixCreateTicketRecordMethods,
@@ -19,14 +24,15 @@ import {
   type QuickTixTicketWriteMethods,
 } from "../shared/quickTixAdapterMethods";
 import {
+  QUICKTIX_HISTORY_DEFINITION,
   QUICKTIX_IDENTITY_LINK_DEFINITION,
   QUICKTIX_LOG_EVENT_DEFINITION,
   QUICKTIX_TICKET_DEFINITION,
   quickTixHasErrorCode,
-  quickTixListFields,
   quickTixReadRecord,
   quickTixSplitIntoChunks,
   quickTixToColumnName,
+  quickTixToColumns,
   type QuickTixRecordDefinition,
 } from "../shared/quickTixRecordDefinitions";
 
@@ -45,7 +51,12 @@ interface SupabaseResult {
 }
 
 const UNIQUE_VIOLATION_CODES = ["23505"];
+const UPDATE_TICKET_FUNCTION = "quicktix_update_ticket";
 const RECORD_OCCURRENCE_FUNCTION = "quicktix_record_ticket_occurrence";
+const INSERT_FUNCTION_BY_TABLE: Record<string, string> = {
+  [QUICKTIX_TABLE_TICKET_COMMENTS]: "quicktix_insert_ticket_comment",
+  [QUICKTIX_TABLE_TICKET_ATTACHMENTS]: "quicktix_insert_ticket_attachment",
+};
 
 /**
  * Stores QuickTix data through Supabase's REST API. Apply `schema/postgres.sql`
@@ -128,20 +139,12 @@ function createTicketWriteMethods(
   return {
     quickTixInsertTicket: (ticket) =>
       detectConflict(async () => {
-        const row = toColumns(definition, ticket);
+        const row = quickTixToColumns(definition, ticket);
         await requireSuccess(client.from(table).insert(row));
         return "written";
       }),
-    quickTixUpdateTicket: (ticketId, changes) =>
-      detectConflict(async () => {
-        const { count } = await requireSuccess(
-          client
-            .from(table)
-            .update(toColumns(definition, changes), { count: "exact" })
-            .eq("ticket_id", ticketId),
-        );
-        return count ? "written" : "missing";
-      }),
+    quickTixUpdateTicket: (update) =>
+      detectConflict(() => updateTicket(client, update)),
     async quickTixRecordTicketOccurrence(occurrence) {
       const { data } = await requireSuccess(
         client.rpc(RECORD_OCCURRENCE_FUNCTION, {
@@ -160,11 +163,40 @@ function createTicketWriteMethods(
   };
 }
 
+async function updateTicket(
+  client: SupabaseClient,
+  { ticketId, expected, changes, historyEntries }: QuickTixTicketUpdate,
+): Promise<QuickTixUpdateOutcome> {
+  const { data } = await requireSuccess(
+    client.rpc(UPDATE_TICKET_FUNCTION, {
+      target_ticket_id: ticketId,
+      expected_values: quickTixToColumns(QUICKTIX_TICKET_DEFINITION, expected),
+      new_values: quickTixToColumns(QUICKTIX_TICKET_DEFINITION, changes),
+      history_entries: historyEntries.map((entry) =>
+        quickTixToColumns(QUICKTIX_HISTORY_DEFINITION, entry),
+      ),
+    }),
+  );
+  return data as QuickTixUpdateOutcome;
+}
+
 function createRecordAccess(
   client: SupabaseClient,
 ): QuickTixTicketRecordAccess {
   return {
     insert: (definition, records) => insertRecords(client, definition, records),
+    async insertWithHistory(definition, record, historyEntry) {
+      const { data } = await requireSuccess(
+        client.rpc(findInsertFunction(definition), {
+          new_record: quickTixToColumns(definition, record),
+          history_entry: quickTixToColumns(
+            QUICKTIX_HISTORY_DEFINITION,
+            historyEntry,
+          ),
+        }),
+      );
+      return data as QuickTixRecordOutcome;
+    },
     listForTicket: (definition, ticketId, orderFields) =>
       readPages(definition, null, (from, to) => {
         const request = client
@@ -180,18 +212,31 @@ function createRecordAccess(
   };
 }
 
+function findInsertFunction({ table }: { table: string }): string {
+  const functionName = INSERT_FUNCTION_BY_TABLE[table];
+  if (functionName) return functionName;
+  throw new QuickTixError(
+    "invalid_configuration",
+    `No Supabase function: ${table}`,
+  );
+}
+
 function createIdentityMethods(
   client: SupabaseClient,
 ): QuickTixIdentityMethods {
   const definition = QUICKTIX_IDENTITY_LINK_DEFINITION;
   const { table } = definition;
+  const findLink = async (anonymousId: string) => {
+    const { data } = await requireSuccess(
+      client.from(table).select().eq("anonymous_id", anonymousId),
+    );
+    return readRows(definition, data)[0] ?? null;
+  };
   return {
+    quickTixGetIdentityLink: findLink,
     async quickTixInsertIdentityLink(link) {
       await insertRecords(client, definition, [link]);
-      const { data } = await requireSuccess(
-        client.from(table).select().eq("anonymous_id", link.anonymousId),
-      );
-      const [stored] = readRows(definition, data);
+      const stored = await findLink(link.anonymousId);
       if (stored) return stored;
       throw new QuickTixError(
         "storage_failure",
@@ -227,7 +272,7 @@ async function insertRecords<StoredRecord>(
     QUICKTIX_STORAGE_INSERT_CHUNK_SIZE,
   );
   for (const chunk of chunks) {
-    const rows = chunk.map((record) => toColumns(definition, record));
+    const rows = chunk.map((record) => quickTixToColumns(definition, record));
     await requireSuccess(
       client
         .from(definition.table)
@@ -283,16 +328,6 @@ async function detectConflict<Outcome extends string>(
     if (quickTixHasErrorCode(error, UNIQUE_VIOLATION_CODES)) return "conflict";
     throw error;
   }
-}
-
-function toColumns<StoredRecord>(
-  definition: QuickTixRecordDefinition<StoredRecord>,
-  record: Partial<StoredRecord>,
-): Record<string, unknown> {
-  const entries = quickTixListFields(definition)
-    .filter(([field]) => Object.hasOwn(record, field))
-    .map(([field]) => [quickTixToColumnName(field), record[field]]);
-  return Object.fromEntries(entries) as Record<string, unknown>;
 }
 
 function readRows<StoredRecord>(

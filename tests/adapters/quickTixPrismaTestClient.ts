@@ -1,6 +1,7 @@
 import type {
   QuickTixPrismaClient,
   QuickTixPrismaDelegate,
+  QuickTixPrismaModels,
 } from "../../src/adapters/prisma";
 
 type Row = Record<string, unknown>;
@@ -46,7 +47,7 @@ export function createFakePrismaClient(): QuickTixPrismaClient {
     quickTixTicketAttachment: createModel({ keys: ["attachmentId"] }),
     quickTixTicketHistoryEntry: createModel({ keys: ["historyId"] }),
   };
-  return {
+  const models: QuickTixPrismaModels = {
     ...attachedModels,
     quickTixLogEvent: createModel({ keys: ["eventId"] }),
     quickTixIdentityLink: createModel({ keys: ["anonymousId"] }),
@@ -59,6 +60,33 @@ export function createFakePrismaClient(): QuickTixPrismaClient {
         return quickTixTicket.deleteMany(query);
       },
     },
+  };
+  return { ...models, $transaction: createTransactionRunner(tables, models) };
+}
+
+/** Runs one transaction at a time, as row locks on one ticket would. */
+function createTransactionRunner(
+  tables: Row[][],
+  models: QuickTixPrismaModels,
+): QuickTixPrismaClient["$transaction"] {
+  let previous: Promise<unknown> = Promise.resolve();
+  const attempt = async <Result>(
+    action: (models: QuickTixPrismaModels) => Promise<Result>,
+  ) => {
+    const snapshots = tables.map((rows) => structuredClone(rows));
+    try {
+      return await action(models);
+    } catch (error) {
+      for (const [index, rows] of tables.entries()) {
+        rows.splice(0, rows.length, ...(snapshots[index] ?? []));
+      }
+      throw error;
+    }
+  };
+  return (action) => {
+    const current = previous.then(() => attempt(action));
+    previous = current.catch(() => undefined);
+    return current;
   };
 }
 
@@ -113,6 +141,7 @@ function insertRow(
     model.keys.every((key) => row[key] === data[key]),
   );
   if (isDuplicate && skipDuplicates) return;
+  if (isDuplicate) throw uniqueConstraintError();
   assertUnique(rows, model, data);
   rows.push(toStoredRow(data));
 }
@@ -136,8 +165,12 @@ function assertUnique(
   const value = uniqueField ? data[uniqueField] : null;
   if (value === null || value === undefined) return;
   if (rows.some((row) => row[uniqueField ?? ""] === value)) {
-    throw Object.assign(new Error("Unique constraint"), { code: "P2002" });
+    throw uniqueConstraintError();
   }
+}
+
+function uniqueConstraintError(): Error {
+  return Object.assign(new Error("Unique constraint"), { code: "P2002" });
 }
 
 function toStoredRow(data: Row): Row {

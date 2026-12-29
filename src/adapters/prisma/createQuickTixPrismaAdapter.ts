@@ -6,12 +6,17 @@ import {
   QUICKTIX_TABLE_TICKET_TRAIL_EVENTS,
 } from "../../shared/quickTixConstants";
 import { QuickTixError } from "../../shared/QuickTixError";
-import type { QuickTixTicket } from "../../shared/quickTixTypes";
+import type {
+  QuickTixTicket,
+  QuickTixTicketHistoryEntry,
+} from "../../shared/quickTixTypes";
 import type {
   QuickTixIdentityScope,
   QuickTixStorageAdapter,
   QuickTixTicketOccurrence,
   QuickTixTicketQuery,
+  QuickTixTicketStoredChanges,
+  QuickTixTicketUpdate,
 } from "../QuickTixStorageAdapter";
 import {
   quickTixCreateTicketRecordMethods,
@@ -22,6 +27,7 @@ import {
   type QuickTixTicketWriteMethods,
 } from "../shared/quickTixAdapterMethods";
 import {
+  QUICKTIX_HISTORY_DEFINITION,
   QUICKTIX_IDENTITY_LINK_DEFINITION,
   QUICKTIX_LOG_EVENT_DEFINITION,
   QUICKTIX_TICKET_DEFINITION,
@@ -40,8 +46,8 @@ export interface QuickTixPrismaDelegate {
   deleteMany(query: object): PromiseLike<{ count: number }>;
 }
 
-/** Matches a generated client whose schema includes `quicktix.prisma`. */
-export interface QuickTixPrismaClient {
+/** The models that `quicktix.prisma` adds to a generated client. */
+export interface QuickTixPrismaModels {
   quickTixLogEvent: QuickTixPrismaDelegate;
   quickTixTicket: QuickTixPrismaDelegate;
   quickTixTicketTrailEvent: QuickTixPrismaDelegate;
@@ -51,12 +57,20 @@ export interface QuickTixPrismaClient {
   quickTixIdentityLink: QuickTixPrismaDelegate;
 }
 
+/** Matches a generated client whose schema includes `quicktix.prisma`. */
+export interface QuickTixPrismaClient extends QuickTixPrismaModels {
+  $transaction<Result>(
+    action: (models: QuickTixPrismaModels) => Promise<Result>,
+  ): Promise<Result>;
+}
+
 export interface QuickTixPrismaAdapterConfig {
   /** The host app's existing Prisma client. */
   client: QuickTixPrismaClient;
 }
 
 const UNIQUE_VIOLATION_CODES = ["P2002"];
+const DEADLOCK_CODES = ["P2034"];
 
 /**
  * Stores QuickTix data through Prisma on PostgreSQL or MySQL. Add the models in
@@ -131,16 +145,12 @@ function createTicketWriteMethods(
         await quickTixTicket.createMany({ data: [data] });
         return "written";
       }),
-    quickTixUpdateTicket: (ticketId, changes) =>
-      detectConflict(async () => {
-        const { count } = await quickTixTicket.updateMany({
-          where: { ticketId },
-          data: changes,
-        });
-        return count > 0 ? "written" : "missing";
-      }),
+    quickTixUpdateTicket: (update) =>
+      detectConflict(() =>
+        runTransaction(client, (models) => updateTicket(models, update)),
+      ),
     quickTixRecordTicketOccurrence: (occurrence) =>
-      recordOccurrence(client, occurrence),
+      runTransaction(client, (models) => recordOccurrence(models, occurrence)),
     // The schema's relations delete everything attached to the ticket.
     async quickTixDeleteTicket(ticketId) {
       await quickTixTicket.deleteMany({ where: { ticketId } });
@@ -151,25 +161,25 @@ function createTicketWriteMethods(
 function createRecordAccess(
   client: QuickTixPrismaClient,
 ): QuickTixTicketRecordAccess {
-  const delegates: Record<string, QuickTixPrismaDelegate> = {
-    [QUICKTIX_TABLE_TICKET_TRAIL_EVENTS]: client.quickTixTicketTrailEvent,
-    [QUICKTIX_TABLE_TICKET_COMMENTS]: client.quickTixTicketComment,
-    [QUICKTIX_TABLE_TICKET_ATTACHMENTS]: client.quickTixTicketAttachment,
-    [QUICKTIX_TABLE_TICKET_HISTORY]: client.quickTixTicketHistoryEntry,
-  };
-  const findDelegate = ({ table }: { table: string }) => {
-    const delegate = delegates[table];
-    if (delegate) return delegate;
-    throw new QuickTixError(
-      "invalid_configuration",
-      `No Prisma model: ${table}`,
-    );
-  };
   return {
     insert: (definition, records) =>
-      insertRecords(findDelegate(definition), definition, records),
+      insertRecords(findDelegate(client, definition), definition, records),
+    async insertWithHistory(definition, record, historyEntry) {
+      const { ticketId } = record;
+      const outcome = await detectConflict(() =>
+        runTransaction(client, async (models) => {
+          if (!(await findTicket(models, { ticketId }))) return "missing";
+          await findDelegate(models, definition).createMany({
+            data: [omitNullJson(definition, record)],
+          });
+          await insertHistory(models, [historyEntry]);
+          return "written";
+        }),
+      );
+      return outcome === "conflict" ? "duplicate" : outcome;
+    },
     async listForTicket(definition, ticketId, orderFields) {
-      const rows = await findDelegate(definition).findMany({
+      const rows = await findDelegate(client, definition).findMany({
         where: { ticketId },
         orderBy: orderFields.map((field) => ({ [field]: "asc" })),
       });
@@ -178,18 +188,37 @@ function createRecordAccess(
   };
 }
 
+function findDelegate(
+  models: QuickTixPrismaModels,
+  { table }: { table: string },
+): QuickTixPrismaDelegate {
+  const delegates: Record<string, QuickTixPrismaDelegate> = {
+    [QUICKTIX_TABLE_TICKET_TRAIL_EVENTS]: models.quickTixTicketTrailEvent,
+    [QUICKTIX_TABLE_TICKET_COMMENTS]: models.quickTixTicketComment,
+    [QUICKTIX_TABLE_TICKET_ATTACHMENTS]: models.quickTixTicketAttachment,
+    [QUICKTIX_TABLE_TICKET_HISTORY]: models.quickTixTicketHistoryEntry,
+  };
+  const delegate = delegates[table];
+  if (delegate) return delegate;
+  throw new QuickTixError("invalid_configuration", `No Prisma model: ${table}`);
+}
+
 function createIdentityMethods(
   client: QuickTixPrismaClient,
 ): QuickTixIdentityMethods {
   const { quickTixIdentityLink } = client;
   const definition = QUICKTIX_IDENTITY_LINK_DEFINITION;
+  const findLink = async (anonymousId: string) => {
+    const rows = await quickTixIdentityLink.findMany({
+      where: { anonymousId },
+    });
+    return readRows(definition, rows)[0] ?? null;
+  };
   return {
+    quickTixGetIdentityLink: findLink,
     async quickTixInsertIdentityLink(link) {
       await insertRecords(quickTixIdentityLink, definition, [link]);
-      const rows = await quickTixIdentityLink.findMany({
-        where: { anonymousId: link.anonymousId },
-      });
-      const [stored] = readRows(definition, rows);
+      const stored = await findLink(link.anonymousId);
       if (stored) return stored;
       throw new QuickTixError(
         "storage_failure",
@@ -250,19 +279,79 @@ async function detectConflict<Outcome extends string>(
   }
 }
 
-async function findTicket(
+/** Repeats the transaction when the database cancels it to break a deadlock. */
+async function runTransaction<Result>(
   client: QuickTixPrismaClient,
+  action: (models: QuickTixPrismaModels) => Promise<Result>,
+): Promise<Result> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await client.$transaction(action);
+    } catch (error) {
+      const mayRetry =
+        attempt < QUICKTIX_MAX_STORAGE_WRITE_ATTEMPTS &&
+        quickTixHasErrorCode(error, DEADLOCK_CODES);
+      if (!mayRetry) throw error;
+    }
+  }
+}
+
+async function findTicket(
+  client: QuickTixPrismaModels,
   where: { ticketId: string } | { openFingerprint: string },
 ): Promise<QuickTixTicket | null> {
   const row = await client.quickTixTicket.findUnique({ where });
   return readRows(QUICKTIX_TICKET_DEFINITION, row ? [row] : [])[0] ?? null;
 }
 
+async function updateTicket(
+  models: QuickTixPrismaModels,
+  { ticketId, expected, changes, historyEntries }: QuickTixTicketUpdate,
+): Promise<"written" | "missing" | "stale"> {
+  const { count } = await models.quickTixTicket.updateMany({
+    where: { ticketId, ...buildExpectation(expected) },
+    data: changes,
+  });
+  if (count === 0) {
+    return (await findTicket(models, { ticketId })) ? "stale" : "missing";
+  }
+  await insertHistory(models, historyEntries);
+  return "written";
+}
+
+/** Prisma compares JSON columns only through `equals`. */
+function buildExpectation(expected: QuickTixTicketStoredChanges): object {
+  const entries = quickTixListFields(QUICKTIX_TICKET_DEFINITION)
+    .filter(([field]) => Object.hasOwn(expected, field))
+    .map(([field, kind]) => {
+      const value = expected[field as keyof QuickTixTicketStoredChanges];
+      return [field, kind === "json" ? { equals: value } : value];
+    });
+  return Object.fromEntries(entries) as object;
+}
+
+async function insertHistory(
+  models: QuickTixPrismaModels,
+  entries: QuickTixTicketHistoryEntry[],
+): Promise<void> {
+  if (entries.length === 0) return;
+  await models.quickTixTicketHistoryEntry.createMany({
+    data: entries.map((entry) =>
+      omitNullJson(QUICKTIX_HISTORY_DEFINITION, entry),
+    ),
+  });
+}
+
+/**
+ * Prisma cannot append to a JSON list in one step. The increment comes first
+ * because it locks the ticket until the transaction ends.
+ */
 async function recordOccurrence(
-  client: QuickTixPrismaClient,
+  models: QuickTixPrismaModels,
   { openFingerprint, affectedUserId, occurredAt }: QuickTixTicketOccurrence,
 ): Promise<QuickTixTicket | null> {
-  const { count } = await client.quickTixTicket.updateMany({
+  const { quickTixTicket } = models;
+  const { count } = await quickTixTicket.updateMany({
     where: { openFingerprint },
     data: {
       occurrenceCount: { increment: 1 },
@@ -271,39 +360,15 @@ async function recordOccurrence(
     },
   });
   if (count === 0) return null;
-  if (affectedUserId !== null) {
-    await addAffectedUser(client, openFingerprint, affectedUserId);
-  }
-  return findTicket(client, { openFingerprint });
-}
-
-/**
- * Prisma cannot append to a JSON list atomically, so the write only succeeds
- * if the list is still the one that was read, and is repeated otherwise.
- */
-async function addAffectedUser(
-  client: QuickTixPrismaClient,
-  openFingerprint: string,
-  userId: string,
-): Promise<void> {
-  for (
-    let attempt = 0;
-    attempt < QUICKTIX_MAX_STORAGE_WRITE_ATTEMPTS;
-    attempt += 1
-  ) {
-    const ticket = await findTicket(client, { openFingerprint });
-    if (!ticket || ticket.affectedUserIds.includes(userId)) return;
-    const { ticketId, affectedUserIds } = ticket;
-    const { count } = await client.quickTixTicket.updateMany({
-      where: { ticketId, affectedUserIds: { equals: affectedUserIds } },
-      data: { affectedUserIds: [...affectedUserIds, userId] },
-    });
-    if (count > 0) return;
-  }
-  throw new QuickTixError(
-    "storage_failure",
-    "The affected user could not be recorded",
-  );
+  const ticket = await findTicket(models, { openFingerprint });
+  if (!ticket || affectedUserId === null) return ticket;
+  if (ticket.affectedUserIds.includes(affectedUserId)) return ticket;
+  const affectedUserIds = [...ticket.affectedUserIds, affectedUserId];
+  await quickTixTicket.updateMany({
+    where: { ticketId: ticket.ticketId },
+    data: { affectedUserIds },
+  });
+  return { ...ticket, affectedUserIds };
 }
 
 function buildScopeFilter(

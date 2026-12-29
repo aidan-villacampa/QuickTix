@@ -8,18 +8,19 @@ The client SDK uses these routes. You can also call them from a mobile app or an
 - Send `content-type: application/json` with every `POST` and `PATCH`. Other types are refused, which also blocks cross-site form posts.
 - Send `x-quicktix-anonymous-id` for logged-out visitors. Use a long random value, such as a UUID, and keep it private: whoever knows it can read that visitor's tickets.
 - Bodies can be up to 1 MB.
+- A `POST` to `/log-events`, `/error-reports` or `/tickets` can carry `expectedUserId`. If the logged-in user is someone else, the answer is `409`. Send it when you keep activity to send later, so that it never ends up under the next user. It does not log anyone in.
 
-| Method  | Path                             | Body                      | Success                         |
-| ------- | -------------------------------- | ------------------------- | ------------------------------- |
-| `POST`  | `/log-events`                    | `{ events, sentAt? }`     | `202` `{ accepted }`            |
-| `POST`  | `/error-reports`                 | `{ error, environment? }` | `202` `{ ticketId, grouped }`   |
-| `POST`  | `/identity`                      | `{ userId? }`             | `200` The identity link         |
-| `GET`   | `/tickets`                       | None                      | `200` `{ tickets, nextCursor }` |
-| `POST`  | `/tickets`                       | Ticket input              | `201` The ticket                |
-| `GET`   | `/tickets/:ticketId`             | None                      | `200` Ticket details            |
-| `PATCH` | `/tickets/:ticketId`             | Ticket changes            | `200` The ticket                |
-| `POST`  | `/tickets/:ticketId/comments`    | `{ body, visibility? }`   | `201` The comment               |
-| `POST`  | `/tickets/:ticketId/attachments` | Attachment input          | `201` The attachment            |
+| Method  | Path                             | Body                                | Success                         |
+| ------- | -------------------------------- | ----------------------------------- | ------------------------------- |
+| `POST`  | `/log-events`                    | `{ events, sentAt? }`               | `202` `{ accepted }`            |
+| `POST`  | `/error-reports`                 | `{ error, environment? }`           | `202` `{ ticketId, grouped }`   |
+| `POST`  | `/identity`                      | `{ userId? }`                       | `200` The identity link         |
+| `GET`   | `/tickets`                       | None                                | `200` `{ tickets, nextCursor }` |
+| `POST`  | `/tickets`                       | Ticket input                        | `201` The ticket                |
+| `GET`   | `/tickets/:ticketId`             | None                                | `200` Ticket details            |
+| `PATCH` | `/tickets/:ticketId`             | Ticket changes                      | `200` The ticket                |
+| `POST`  | `/tickets/:ticketId/comments`    | `{ body, visibility?, commentId? }` | `201` The comment               |
+| `POST`  | `/tickets/:ticketId/attachments` | Attachment input                    | `201` The attachment            |
 
 ## Log events
 
@@ -76,6 +77,20 @@ Send log events first, so that they are in the trail when the ticket is created.
 | `tags`        | No       | 50 tags of 100 characters         |
 | `environment` | No       | A JSON object                     |
 
+A ticket needs an owner, so a request without a login needs the anonymous ID header.
+
+## Attachment input
+
+| Field          | Required | Limit                                             |
+| -------------- | -------- | ------------------------------------------------- |
+| `fileName`     | Yes      | 200 characters                                    |
+| `contentType`  | Yes      | 200 characters                                    |
+| `sizeBytes`    | Yes      | A whole number                                    |
+| `url`          | Yes      | Starts with `http://`, `https://` or a single `/` |
+| `attachmentId` | No       | 191 characters                                    |
+
+`commentId` and `attachmentId` make a retry safe. The same ID with the same content is stored once and returned again. With other content it gives `409`.
+
 ## Errors
 
 Every failure has the same shape:
@@ -93,4 +108,5 @@ Every failure has the same shape:
 | `409`  | `conflict`                                                  |
 | `413`  | `payload_too_large`                                         |
 | `415`  | `unsupported_media_type`                                    |
+| `429`  | `rate_limited`                                              |
 | `500`  | `storage_failure`, `internal_error` and other server faults |

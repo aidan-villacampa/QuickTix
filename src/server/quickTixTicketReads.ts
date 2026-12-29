@@ -16,7 +16,7 @@ import {
 import {
   quickTixIsStaff,
   quickTixRequireVisibleTicket,
-  quickTixResolveCallerScope,
+  quickTixResolveReadableScope,
   quickTixResolveUserScope,
   quickTixToTicketView,
 } from "./quickTixAccess";
@@ -97,7 +97,7 @@ async function resolveReporterScope(
   { reporterUserId }: QuickTixTicketListFilter,
 ): Promise<QuickTixIdentityScope | null> {
   if (!quickTixIsStaff(caller))
-    return quickTixResolveCallerScope(context, caller);
+    return quickTixResolveReadableScope(context, caller);
   if (reporterUserId === undefined) return null;
   return quickTixResolveUserScope(
     context,

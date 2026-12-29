@@ -3,7 +3,12 @@ import {
   QUICKTIX_ROUTE_COMMENTS,
   QUICKTIX_ROUTE_TICKETS,
 } from "../shared/quickTixConstants";
-import type { QuickTixTicketListFilter } from "../shared/quickTixTypes";
+import type {
+  QuickTixSubmitTicketInput,
+  QuickTixTicket,
+  QuickTixTicketListFilter,
+  QuickTixTicketUserView,
+} from "../shared/quickTixTypes";
 import type { QuickTixClientRuntime } from "./quickTixClientRuntime";
 import type { QuickTixClient } from "./quickTixClientTypes";
 
@@ -20,22 +25,12 @@ export type QuickTixTicketRequests = Pick<
 const TICKETS_PATH = `/${QUICKTIX_ROUTE_TICKETS}`;
 
 /** Unlike logging, these reject with a `QuickTixError` the host app can show. */
-export function createQuickTixTicketRequests({
-  buffer,
-  sendRequest,
-  readEnvironment,
-}: QuickTixClientRuntime): QuickTixTicketRequests {
+export function createQuickTixTicketRequests(
+  runtime: QuickTixClientRuntime,
+): QuickTixTicketRequests {
+  const { sendRequest } = runtime;
   return {
-    async quickTixSubmitTicket(input) {
-      // The ticket copies the stored log, so the log has to arrive first.
-      await buffer.flush();
-      const environment = { ...readEnvironment(), ...input.environment };
-      return sendRequest({
-        method: "POST",
-        path: TICKETS_PATH,
-        body: { ...input, environment },
-      });
-    },
+    quickTixSubmitTicket: (input) => submitTicket(runtime, input),
     quickTixListTickets: (filter = {}) =>
       sendRequest({ method: "GET", path: TICKETS_PATH + buildQuery(filter) }),
     quickTixGetTicket: (ticketId) =>
@@ -59,6 +54,22 @@ export function createQuickTixTicketRequests({
         body: input,
       }),
   };
+}
+
+async function submitTicket(
+  { buffer, identity, sendRequest, readEnvironment }: QuickTixClientRuntime,
+  input: QuickTixSubmitTicketInput,
+): Promise<QuickTixTicket | QuickTixTicketUserView> {
+  const owner = identity.getOwner();
+  // The ticket copies the stored log, so the log has to arrive first.
+  await buffer.flush();
+  const environment = { ...readEnvironment(), ...input.environment };
+  return sendRequest({
+    method: "POST",
+    path: TICKETS_PATH,
+    owner,
+    body: { ...input, environment },
+  });
 }
 
 function buildTicketPath(ticketId: string): string {

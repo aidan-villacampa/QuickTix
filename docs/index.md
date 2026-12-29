@@ -23,13 +23,14 @@ When a ticket is created, the user's recent events are copied onto it. This copy
 - [Data schema](data-schema.md): every table and field.
 - [Privacy and retention](privacy-and-retention.md): what is stored, for how long, and how to remove it.
 - [GitHub sync](github-sync.md): open an issue for each ticket.
+- [Upgrading](upgrading.md): what to do when you move from 0.1.0.
 
 ## What is left to you
 
 - All screens, including the support form and the ticket list.
 - Login and roles. QuickTix asks your code who the caller is.
 - Uploading files. QuickTix stores an attachment's name, type, size and URL.
-- Rate limiting and CORS.
+- Rate limiting and CORS. QuickTix calls your limiter through `admitRequest`.
 - Running the log purge on a schedule.
 
 QuickTix is written by Aidan Villacampa and released under the MIT license.

@@ -19,6 +19,10 @@ export function quickTixIsStaff(caller: QuickTixCaller): boolean {
   return caller.role !== "user";
 }
 
+export function quickTixIsIdentified(caller: QuickTixCaller): boolean {
+  return caller.userId !== null || caller.anonymousId !== null;
+}
+
 export async function quickTixResolveUserScope(
   context: QuickTixServerContext,
   userId: string,
@@ -39,6 +43,22 @@ export async function quickTixResolveCallerScope(
     userId: null,
     anonymousIds: caller.anonymousId === null ? [] : [caller.anonymousId],
   };
+}
+
+/**
+ * What a caller may read. Linking an anonymous ID to a user ends its use as a
+ * credential, because other tabs and people may still hold it.
+ */
+export async function quickTixResolveReadableScope(
+  context: QuickTixServerContext,
+  caller: QuickTixCaller,
+): Promise<QuickTixIdentityScope> {
+  const scope = await quickTixResolveCallerScope(context, caller);
+  if (caller.userId !== null || caller.anonymousId === null) return scope;
+  const link = await context.storage.quickTixGetIdentityLink(
+    caller.anonymousId,
+  );
+  return link ? { userId: null, anonymousIds: [] } : scope;
 }
 
 /** Loads a ticket, reporting one the caller may not see as not found. */
@@ -91,7 +111,7 @@ async function isTicketVisible(
   if (ticket.reporterUserId !== null) {
     return ticket.reporterUserId === caller.userId;
   }
-  const { anonymousIds } = await quickTixResolveCallerScope(context, caller);
+  const { anonymousIds } = await quickTixResolveReadableScope(context, caller);
   return (
     ticket.reporterAnonymousId !== null &&
     anonymousIds.includes(ticket.reporterAnonymousId)

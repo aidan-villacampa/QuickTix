@@ -139,15 +139,25 @@ export async function quickTixRespondToRequest(
     const url = new URL(request.url);
     const segments = readRouteSegments(context.basePath, url.pathname);
     const route = findRoute(request.method, segments);
+    await assertAdmitted(context, request);
     const body =
       route.method === "GET" ? {} : await quickTixReadJsonBody(request);
     const caller = await identifyCaller(context, request, body);
+    assertExpectedUser(caller, body["expectedUserId"]);
     const ticketId = segments[TICKET_PATH.indexOf(TICKET_ID_SEGMENT)] ?? "";
     const result = await route.handle({ context, caller, url, body, ticketId });
     return quickTixJsonResponse(route.successStatus, result);
   } catch (error) {
     return quickTixErrorResponse(context, error);
   }
+}
+
+async function assertAdmitted(
+  context: QuickTixServerContext,
+  request: Request,
+): Promise<void> {
+  if (await context.admitRequest(request)) return;
+  throw new QuickTixError("rate_limited", "Too many requests; try again later");
 }
 
 export function quickTixJsonResponse(
@@ -242,6 +252,22 @@ async function identifyCaller(
         ? null
         : quickTixRequireIdentifier(anonymousId, "anonymousId"),
   };
+}
+
+/**
+ * Refuses activity that one user left behind and that would now be stored
+ * under the next user's session. Older clients do not name a user.
+ */
+function assertExpectedUser(
+  { userId }: QuickTixCaller,
+  expectedUserId: unknown,
+): void {
+  if (userId === null || typeof expectedUserId !== "string") return;
+  if (expectedUserId === userId) return;
+  throw new QuickTixError(
+    "conflict",
+    "The request belongs to another user than the one logged in",
+  );
 }
 
 function parseListFilter({ searchParams }: URL): QuickTixTicketListFilter {

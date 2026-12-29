@@ -68,9 +68,21 @@ Call it after login, and on page load when the user is already logged in. It lin
 
 It never rejects. It resolves to `true` if the link was stored. The server checks the ID against `resolveCaller`, so the request must already carry the user's session.
 
+From this call on, the client names the user in everything it sends. If the session belongs to someone else by then, the server refuses the request. Nobody is ever logged in this way: only `resolveCaller` decides who the caller is.
+
 ### `quickTixResetIdentity()`
 
-Call it on logout, while the session is still valid. It sends what is buffered, then gives the browser a new anonymous ID.
+Call it on logout, and wait for it before you end the session. It sends what is buffered, then gives the browser a new anonymous ID. Other open tabs notice the new ID the next time they record or send something.
+
+### When the user changes
+
+Events belong to whoever was using the browser when they were recorded. They are never sent as someone else's:
+
+- If another user is identified without a reset, unsent events of the first user are dropped and the browser gets a new anonymous ID.
+- After a logout in another tab, unsent events of the earlier user are dropped.
+- A ticket or error report that was on its way when the user changed fails with `conflict`.
+
+Events from before a login are kept, and count as that user's once they are identified.
 
 ## Logging
 
@@ -177,6 +189,22 @@ export async function attachFile(ticketId: string, file: File) {
 
 The URL must start with `http://`, `https://` or a single `/`.
 
+### Send a comment or attachment again
+
+If a request fails, you may not know whether it was stored. Choose the ID yourself, and use the same one when you try again. The record is then stored once, and you get the stored one back.
+
+```ts
+import { quickTixClient } from "./quicktix-client";
+
+export async function sendComment(ticketId: string, body: string) {
+  const comment = { commentId: crypto.randomUUID(), body };
+  const send = () => quickTixClient.quickTixAddComment(ticketId, comment);
+  return send().catch(send);
+}
+```
+
+Attachments accept `attachmentId` in the same way. Using an ID again for something else gives `conflict`.
+
 ## Handle errors
 
 Check `code`, not `message`. Messages may change between versions.
@@ -186,8 +214,9 @@ Check `code`, not `message`. Messages may change between versions.
 | `invalid_input`     | A field is missing, too long or not allowed.                  |
 | `forbidden`         | The caller's role does not allow this.                        |
 | `not_found`         | The ticket does not exist or belongs to someone else.         |
-| `conflict`          | Another open ticket already tracks the same error.            |
+| `conflict`          | The change clashes with another one. See the message.         |
 | `payload_too_large` | The request is over 1 MB.                                     |
+| `rate_limited`      | The server's `admitRequest` refused the request.              |
 | `storage_failure`   | The server could not reach its database.                      |
 | `request_failed`    | The server could not be reached or gave an unexpected answer. |
 
@@ -257,7 +286,10 @@ Browser code can be tampered with, so put rules you depend on in the [server's `
 
 ## Delivery
 
-- Events are sent in batches of up to 50.
+- Events are sent in batches of up to 50 events and about 512 KB. If a proxy refuses a batch as too large, the client sends smaller ones.
+- A single event that is refused as too large is dropped.
+- Browsers limit what a closing page may send to 64 KB. Events beyond that are kept, and are sent if the page was only hidden.
 - After a network failure or a server fault, events are kept and retried with growing delays of up to 60 seconds.
 - Each event has its own ID, so a retry never stores it twice.
+- Dropped events are reported to `onInternalError`. A full buffer is reported once, not for every event.
 - Buffered events live in memory. They are lost if the browser crashes or stays offline until the page closes.
