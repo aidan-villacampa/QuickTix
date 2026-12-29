@@ -28,5 +28,6 @@ All adapters follow the same contract:
 
 - Table and collection names start with `quicktix_`.
 - A unique rule on the open fingerprint stops two identical errors from opening two tickets.
+- A change to a ticket and its history are stored together or not at all, and only if nobody else changed the same fields first.
 - Deleting a ticket deletes everything attached to it.
 - User IDs are compared exactly, so `Alice` and `alice` are different people.

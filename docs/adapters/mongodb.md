@@ -41,3 +41,5 @@ With Mongoose, pass `mongoose.connection.db` once it is connected. Its driver ve
 - Timestamps are stored as BSON dates.
 - MongoDB has no cascading deletes, so the adapter deletes attached records first and the ticket last. If that is interrupted, run the deletion again.
 - No replica set is needed, because the adapter does not use transactions.
+- New comments, attachments and history entries are first saved in the ticket's `pendingRecords` field, together with the change they belong to. They are then moved to their own collections. If that is interrupted, QuickTix still finds them, and the next change to the ticket moves them. If you read the collections yourself, look in `pendingRecords` too.
+- If the same comment or attachment ID is sent twice at the same moment, it is stored once, but its history entry can appear twice.

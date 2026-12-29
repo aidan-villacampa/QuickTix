@@ -27,6 +27,7 @@ export default defineConfig({
           { text: "Server core", link: "/server-core" },
           { text: "Privacy and retention", link: "/privacy-and-retention" },
           { text: "GitHub sync", link: "/github-sync" },
+          { text: "Upgrading", link: "/upgrading" },
         ],
       },
       {
