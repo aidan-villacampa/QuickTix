@@ -1,6 +1,6 @@
 {
   "name": "quicktix",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Headless ticket and support library: per-user activity logging and developer tickets, stored in your own database. No GUI included.",
   "author": "Aidan Villacampa",
   "license": "MIT",
@@ -103,18 +103,10 @@
     "prepublishOnly": "npm run verify"
   },
   "peerDependencies": {
-    "@supabase/supabase-js": ">=2",
-    "drizzle-orm": ">=0.36.0",
-    "mongodb": ">=6"
+    "drizzle-orm": ">=0.36.0"
   },
   "peerDependenciesMeta": {
-    "@supabase/supabase-js": {
-      "optional": true
-    },
     "drizzle-orm": {
-      "optional": true
-    },
-    "mongodb": {
       "optional": true
     }
   },

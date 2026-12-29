@@ -17,6 +17,15 @@ It records what each user does, turns problems into tickets, and attaches the us
 
 There are no runtime dependencies.
 
+## What QuickTix connects to
+
+Security scanners report that this package uses the network. These are all the requests it makes:
+
+- **The browser client** sends activity and tickets to your own server, at the `endpoint` you set.
+- **The GitHub sync** calls `api.github.com`, or the `apiUrl` you set. It does so only if you create the sync with your own token.
+
+The storage adapters use the database connection you pass in. QuickTix sends nothing to its author, reads no environment variables or files, and runs no install scripts.
+
 ## Install
 
 ```sh
