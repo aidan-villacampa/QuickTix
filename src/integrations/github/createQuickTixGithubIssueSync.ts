@@ -1,15 +1,15 @@
 import { QUICKTIX_SYSTEM_CALLER, type QuickTixServer } from "../../server";
+import { QUICKTIX_JSON_CONTENT_TYPE } from "../../shared/quickTixConstants";
+import { QuickTixError } from "../../shared/QuickTixError";
+import { quickTixIsPlainRecord } from "../../shared/quickTixJson";
+import type { QuickTixTicket } from "../../shared/quickTixTypes";
+import { quickTixFormatGithubIssue } from "./quickTixFormatGithubIssue";
 import {
   QUICKTIX_GITHUB_API_VERSION,
   QUICKTIX_GITHUB_DEFAULT_API_URL,
   QUICKTIX_GITHUB_MAX_TITLE_LENGTH,
   QUICKTIX_GITHUB_REQUEST_TIMEOUT_MILLISECONDS,
-  QUICKTIX_JSON_CONTENT_TYPE,
-} from "../../shared/quickTixConstants";
-import { QuickTixError } from "../../shared/QuickTixError";
-import { quickTixIsPlainRecord } from "../../shared/quickTixJson";
-import type { QuickTixTicket } from "../../shared/quickTixTypes";
-import { quickTixFormatGithubIssue } from "./quickTixFormatGithubIssue";
+} from "./quickTixGithubConstants";
 
 export interface QuickTixGithubIssueContent {
   title: string;

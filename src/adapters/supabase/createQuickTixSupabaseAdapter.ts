@@ -1,5 +1,3 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
-
 import {
   QUICKTIX_STORAGE_INSERT_CHUNK_SIZE,
   QUICKTIX_STORAGE_READ_PAGE_SIZE,
@@ -35,19 +33,19 @@ import {
   quickTixToColumns,
   type QuickTixRecordDefinition,
 } from "../shared/quickTixRecordDefinitions";
+import type {
+  QuickTixSupabaseClient,
+  QuickTixSupabaseRequest,
+  QuickTixSupabaseResult,
+  QuickTixSupabaseTable,
+} from "./quickTixSupabaseTypes";
 
 export interface QuickTixSupabaseAdapterConfig {
   /**
    * A server-side client created with the secret (service_role) key. Never
    * create this client in the browser.
    */
-  client: SupabaseClient;
-}
-
-interface SupabaseResult {
-  data: unknown;
-  error: { message: string; code: string } | null;
-  count?: number | null;
+  client: QuickTixSupabaseClient;
 }
 
 const UNIQUE_VIOLATION_CODES = ["23505"];
@@ -75,7 +73,7 @@ export function createQuickTixSupabaseAdapter({
 }
 
 function createLogEventMethods(
-  client: SupabaseClient,
+  client: QuickTixSupabaseClient,
 ): QuickTixLogEventMethods {
   const { table } = QUICKTIX_LOG_EVENT_DEFINITION;
   const buildFilter = (scope: QuickTixIdentityScope) =>
@@ -85,7 +83,7 @@ function createLogEventMethods(
       insertRecords(client, QUICKTIX_LOG_EVENT_DEFINITION, events),
     quickTixListLogEvents: ({ scope, occurredSince, limit }) =>
       readPages(QUICKTIX_LOG_EVENT_DEFINITION, limit, (from, to) => {
-        const query = client.from(table).select().or(buildFilter(scope));
+        const query = openTable(client, table).select().or(buildFilter(scope));
         const recent =
           occurredSince === null
             ? query
@@ -97,13 +95,17 @@ function createLogEventMethods(
       }),
     async quickTixDeleteLogEventsBefore(cutoff) {
       const { count } = await requireSuccess(
-        client.from(table).delete({ count: "exact" }).lt("occurred_at", cutoff),
+        openTable(client, table)
+          .delete({ count: "exact" })
+          .lt("occurred_at", cutoff),
       );
       return count ?? 0;
     },
     async quickTixDeleteLogEventsForScope(scope) {
       const { count } = await requireSuccess(
-        client.from(table).delete({ count: "exact" }).or(buildFilter(scope)),
+        openTable(client, table)
+          .delete({ count: "exact" })
+          .or(buildFilter(scope)),
       );
       return count ?? 0;
     },
@@ -111,13 +113,13 @@ function createLogEventMethods(
 }
 
 function createTicketReadMethods(
-  client: SupabaseClient,
+  client: QuickTixSupabaseClient,
 ): QuickTixTicketReadMethods {
   const definition = QUICKTIX_TICKET_DEFINITION;
   return {
     async quickTixGetTicket(ticketId) {
       const { data } = await requireSuccess(
-        client.from(definition.table).select().eq("ticket_id", ticketId),
+        openTable(client, definition.table).select().eq("ticket_id", ticketId),
       );
       return readRows(definition, data)[0] ?? null;
     },
@@ -132,7 +134,7 @@ function createTicketReadMethods(
 }
 
 function createTicketWriteMethods(
-  client: SupabaseClient,
+  client: QuickTixSupabaseClient,
 ): QuickTixTicketWriteMethods {
   const definition = QUICKTIX_TICKET_DEFINITION;
   const { table } = definition;
@@ -140,14 +142,14 @@ function createTicketWriteMethods(
     quickTixInsertTicket: (ticket) =>
       detectConflict(async () => {
         const row = quickTixToColumns(definition, ticket);
-        await requireSuccess(client.from(table).insert(row));
+        await requireSuccess(openTable(client, table).insert(row));
         return "written";
       }),
     quickTixUpdateTicket: (update) =>
       detectConflict(() => updateTicket(client, update)),
     async quickTixRecordTicketOccurrence(occurrence) {
       const { data } = await requireSuccess(
-        client.rpc(RECORD_OCCURRENCE_FUNCTION, {
+        callFunction(client, RECORD_OCCURRENCE_FUNCTION, {
           target_open_fingerprint: occurrence.openFingerprint,
           target_affected_user_id: occurrence.affectedUserId,
           target_occurred_at: occurrence.occurredAt,
@@ -157,18 +159,20 @@ function createTicketWriteMethods(
     },
     // The schema's foreign keys delete everything attached to the ticket.
     async quickTixDeleteTicket(ticketId) {
-      const request = client.from(table).delete().eq("ticket_id", ticketId);
+      const request = openTable(client, table)
+        .delete()
+        .eq("ticket_id", ticketId);
       await requireSuccess(request);
     },
   };
 }
 
 async function updateTicket(
-  client: SupabaseClient,
+  client: QuickTixSupabaseClient,
   { ticketId, expected, changes, historyEntries }: QuickTixTicketUpdate,
 ): Promise<QuickTixUpdateOutcome> {
   const { data } = await requireSuccess(
-    client.rpc(UPDATE_TICKET_FUNCTION, {
+    callFunction(client, UPDATE_TICKET_FUNCTION, {
       target_ticket_id: ticketId,
       expected_values: quickTixToColumns(QUICKTIX_TICKET_DEFINITION, expected),
       new_values: quickTixToColumns(QUICKTIX_TICKET_DEFINITION, changes),
@@ -181,13 +185,13 @@ async function updateTicket(
 }
 
 function createRecordAccess(
-  client: SupabaseClient,
+  client: QuickTixSupabaseClient,
 ): QuickTixTicketRecordAccess {
   return {
     insert: (definition, records) => insertRecords(client, definition, records),
     async insertWithHistory(definition, record, historyEntry) {
       const { data } = await requireSuccess(
-        client.rpc(findInsertFunction(definition), {
+        callFunction(client, findInsertFunction(definition), {
           new_record: quickTixToColumns(definition, record),
           history_entry: quickTixToColumns(
             QUICKTIX_HISTORY_DEFINITION,
@@ -199,8 +203,7 @@ function createRecordAccess(
     },
     listForTicket: (definition, ticketId, orderFields) =>
       readPages(definition, null, (from, to) => {
-        const request = client
-          .from(definition.table)
+        const request = openTable(client, definition.table)
           .select()
           .eq("ticket_id", ticketId);
         const ordered = orderFields.reduce(
@@ -222,13 +225,13 @@ function findInsertFunction({ table }: { table: string }): string {
 }
 
 function createIdentityMethods(
-  client: SupabaseClient,
+  client: QuickTixSupabaseClient,
 ): QuickTixIdentityMethods {
   const definition = QUICKTIX_IDENTITY_LINK_DEFINITION;
   const { table } = definition;
   const findLink = async (anonymousId: string) => {
     const { data } = await requireSuccess(
-      client.from(table).select().eq("anonymous_id", anonymousId),
+      openTable(client, table).select().eq("anonymous_id", anonymousId),
     );
     return readRows(definition, data)[0] ?? null;
   };
@@ -245,8 +248,7 @@ function createIdentityMethods(
     },
     async quickTixListLinkedAnonymousIds(userId) {
       const links = await readPages(definition, null, (from, to) =>
-        client
-          .from(table)
+        openTable(client, table)
           .select()
           .eq("user_id", userId)
           .order("anonymous_id")
@@ -255,14 +257,16 @@ function createIdentityMethods(
       return links.map((link) => link.anonymousId);
     },
     async quickTixDeleteIdentityLinksForUser(userId) {
-      await requireSuccess(client.from(table).delete().eq("user_id", userId));
+      await requireSuccess(
+        openTable(client, table).delete().eq("user_id", userId),
+      );
     },
   };
 }
 
 /** Skips records whose key is already stored. */
 async function insertRecords<StoredRecord>(
-  client: SupabaseClient,
+  client: QuickTixSupabaseClient,
   definition: QuickTixRecordDefinition<StoredRecord>,
   records: StoredRecord[],
 ): Promise<void> {
@@ -274,9 +278,10 @@ async function insertRecords<StoredRecord>(
   for (const chunk of chunks) {
     const rows = chunk.map((record) => quickTixToColumns(definition, record));
     await requireSuccess(
-      client
-        .from(definition.table)
-        .upsert(rows, { onConflict, ignoreDuplicates: true }),
+      openTable(client, definition.table).upsert(rows, {
+        onConflict,
+        ignoreDuplicates: true,
+      }),
     );
   }
 }
@@ -288,7 +293,10 @@ async function insertRecords<StoredRecord>(
 async function readPages<StoredRecord>(
   definition: QuickTixRecordDefinition<StoredRecord>,
   limit: number | null,
-  requestPage: (from: number, to: number) => PromiseLike<SupabaseResult>,
+  requestPage: (
+    from: number,
+    to: number,
+  ) => PromiseLike<QuickTixSupabaseResult>,
 ): Promise<StoredRecord[]> {
   const records: StoredRecord[] = [];
   const wanted = limit ?? Number.POSITIVE_INFINITY;
@@ -307,9 +315,25 @@ async function readPages<StoredRecord>(
   return records;
 }
 
+function openTable(
+  client: QuickTixSupabaseClient,
+  table: string,
+): QuickTixSupabaseTable {
+  return client.from(table as never) as QuickTixSupabaseTable;
+}
+
+function callFunction(
+  client: QuickTixSupabaseClient,
+  name: string,
+  parameters: object,
+): PromiseLike<QuickTixSupabaseResult> {
+  const request = client.rpc(name as never, parameters as never);
+  return request as PromiseLike<QuickTixSupabaseResult>;
+}
+
 async function requireSuccess(
-  request: PromiseLike<SupabaseResult>,
-): Promise<SupabaseResult> {
+  request: PromiseLike<QuickTixSupabaseResult>,
+): Promise<QuickTixSupabaseResult> {
   const result = await request;
   if (!result.error) return result;
   throw new QuickTixError(
@@ -357,12 +381,12 @@ function buildScopeFilter(
 }
 
 function buildTicketRequest(
-  client: SupabaseClient,
+  client: QuickTixSupabaseClient,
   query: QuickTixTicketQuery,
-) {
+): QuickTixSupabaseRequest {
   const { reporterScope, statuses, assigneeId, tag, affectedUserId, after } =
     query;
-  let request = client.from(QUICKTIX_TICKET_DEFINITION.table).select();
+  let request = openTable(client, QUICKTIX_TICKET_DEFINITION.table).select();
   if (reporterScope) {
     request = request.or(
       buildScopeFilter(

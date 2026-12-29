@@ -21,5 +21,5 @@ export default defineConfig({
   splitting: true,
   sourcemap: true,
   clean: true,
-  external: [/^node:/, "drizzle-orm", "mongodb", "@supabase/supabase-js"],
+  external: [/^node:/, "drizzle-orm"],
 });

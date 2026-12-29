@@ -1,5 +1,3 @@
-import type { Collection, Db, Filter, UpdateFilter } from "mongodb";
-
 import { QUICKTIX_MONGODB_DUPLICATE_KEY_CODE } from "../../shared/quickTixConstants";
 import { QuickTixError } from "../../shared/QuickTixError";
 import type {
@@ -7,6 +5,8 @@ import type {
   QuickTixStorageAdapter,
   QuickTixTicketOccurrence,
   QuickTixTicketQuery,
+  QuickTixTicketUpdate,
+  QuickTixUpdateOutcome,
 } from "../QuickTixStorageAdapter";
 import {
   quickTixCreateTicketRecordMethods,
@@ -29,10 +29,15 @@ import {
   quickTixWithNativeDates,
   type QuickTixRecordDefinition,
 } from "../shared/quickTixRecordDefinitions";
+import type {
+  QuickTixMongodbCollection,
+  QuickTixMongodbCursor,
+  QuickTixMongodbDatabase,
+} from "./quickTixMongodbTypes";
 
 export interface QuickTixMongodbAdapterConfig {
   /** The host app's existing database handle. QuickTix never closes it. */
-  database: Db;
+  database: QuickTixMongodbDatabase;
 }
 
 interface StoredDocument {
@@ -40,7 +45,22 @@ interface StoredDocument {
   [field: string]: unknown;
 }
 
-type StoredFilter = Filter<StoredDocument>;
+/** The host app's collections, with the documents QuickTix keeps in them. */
+interface StoredCollection extends QuickTixMongodbCollection {
+  find(filter: StoredFilter): StoredCursor;
+  findOne(filter: StoredFilter): Promise<StoredDocument | null>;
+  findOneAndUpdate(
+    ...parameters: Parameters<QuickTixMongodbCollection["findOneAndUpdate"]>
+  ): Promise<StoredDocument | null>;
+}
+
+interface StoredCursor extends QuickTixMongodbCursor {
+  sort(order: [string, 1 | -1][]): StoredCursor;
+  limit(count: number): StoredCursor;
+  toArray(): Promise<StoredDocument[]>;
+}
+
+type StoredFilter = Record<string, unknown>;
 
 /** A comment, attachment or history entry on its way to its own collection. */
 interface PendingRecord {
@@ -76,7 +96,7 @@ export function createQuickTixMongodbAdapter({
 
 /** Creates every index QuickTix needs. Safe to run on each deployment. */
 export async function quickTixCreateMongodbIndexes(
-  database: Db,
+  database: QuickTixMongodbDatabase,
 ): Promise<void> {
   const collectionFor = (definition: { table: string }) =>
     database.collection(definition.table);
@@ -107,7 +127,9 @@ export async function quickTixCreateMongodbIndexes(
   });
 }
 
-function createLogEventMethods(database: Db): QuickTixLogEventMethods {
+function createLogEventMethods(
+  database: QuickTixMongodbDatabase,
+): QuickTixLogEventMethods {
   const collection = openCollection(database, QUICKTIX_LOG_EVENT_DEFINITION);
   const deleteWhere = async (filter: StoredFilter) => {
     const { deletedCount } = await collection.deleteMany(filter);
@@ -126,7 +148,10 @@ function createLogEventMethods(database: Db): QuickTixLogEventMethods {
             occurredAt: { $gte: new Date(occurredSince) },
           }),
         })
-        .sort({ occurredAt: -1, eventId: -1 })
+        .sort([
+          ["occurredAt", -1],
+          ["eventId", -1],
+        ])
         // MongoDB reads a limit of zero as "no limit".
         .limit(limit ?? 0)
         .toArray();
@@ -138,7 +163,9 @@ function createLogEventMethods(database: Db): QuickTixLogEventMethods {
   };
 }
 
-function createTicketReadMethods(database: Db): QuickTixTicketReadMethods {
+function createTicketReadMethods(
+  database: QuickTixMongodbDatabase,
+): QuickTixTicketReadMethods {
   const definition = QUICKTIX_TICKET_DEFINITION;
   const collection = openCollection(database, definition);
   return {
@@ -149,7 +176,10 @@ function createTicketReadMethods(database: Db): QuickTixTicketReadMethods {
     async quickTixListTickets(query) {
       const documents = await collection
         .find(buildTicketFilter(query))
-        .sort({ createdAt: -1, ticketId: -1 })
+        .sort([
+          ["createdAt", -1],
+          ["ticketId", -1],
+        ])
         .limit(query.limit)
         .toArray();
       return readDocuments(definition, documents);
@@ -157,7 +187,9 @@ function createTicketReadMethods(database: Db): QuickTixTicketReadMethods {
   };
 }
 
-function createTicketWriteMethods(database: Db): QuickTixTicketWriteMethods {
+function createTicketWriteMethods(
+  database: QuickTixMongodbDatabase,
+): QuickTixTicketWriteMethods {
   const definition = QUICKTIX_TICKET_DEFINITION;
   const collection = openCollection(database, definition);
   return {
@@ -167,19 +199,8 @@ function createTicketWriteMethods(database: Db): QuickTixTicketWriteMethods {
         await collection.insertOne({ ...document, _id: ticket.ticketId });
         return "written";
       }),
-    quickTixUpdateTicket: ({ ticketId, expected, changes, historyEntries }) =>
-      detectConflict(async () => {
-        const wasWritten = await writeWithRecords(
-          database,
-          { _id: ticketId, ...quickTixWithNativeDates(definition, expected) },
-          historyEntries.map((entry) =>
-            toPendingRecord(QUICKTIX_HISTORY_DEFINITION, entry),
-          ),
-          { $set: quickTixWithNativeDates(definition, changes) },
-        );
-        if (wasWritten) return "written";
-        return (await hasTicket(database, ticketId)) ? "stale" : "missing";
-      }),
+    quickTixUpdateTicket: (update) =>
+      detectConflict(() => updateTicket(database, update)),
     async quickTixRecordTicketOccurrence(occurrence) {
       const document = await collection.findOneAndUpdate(
         { openFingerprint: occurrence.openFingerprint },
@@ -198,7 +219,26 @@ function createTicketWriteMethods(database: Db): QuickTixTicketWriteMethods {
   };
 }
 
-function createRecordAccess(database: Db): QuickTixTicketRecordAccess {
+async function updateTicket(
+  database: QuickTixMongodbDatabase,
+  { ticketId, expected, changes, historyEntries }: QuickTixTicketUpdate,
+): Promise<QuickTixUpdateOutcome> {
+  const definition = QUICKTIX_TICKET_DEFINITION;
+  const wasWritten = await writeWithRecords(
+    database,
+    { _id: ticketId, ...quickTixWithNativeDates(definition, expected) },
+    historyEntries.map((entry) =>
+      toPendingRecord(QUICKTIX_HISTORY_DEFINITION, entry),
+    ),
+    { $set: quickTixWithNativeDates(definition, changes) },
+  );
+  if (wasWritten) return "written";
+  return (await hasTicket(database, ticketId)) ? "stale" : "missing";
+}
+
+function createRecordAccess(
+  database: QuickTixMongodbDatabase,
+): QuickTixTicketRecordAccess {
   return {
     insert: (definition, records) =>
       insertNewRecords(database, definition, records),
@@ -241,14 +281,13 @@ function createRecordAccess(database: Db): QuickTixTicketRecordAccess {
  * saved inside the ticket. Returns whether a ticket matched the filter.
  */
 async function writeWithRecords(
-  database: Db,
+  database: QuickTixMongodbDatabase,
   filter: StoredFilter,
   records: PendingRecord[],
   changes: Record<string, unknown> = {},
 ): Promise<boolean> {
   const tickets = openCollection(database, QUICKTIX_TICKET_DEFINITION);
-  // The driver's types reject `$push` on untyped documents.
-  const update: Record<string, unknown> = {
+  const update = {
     ...changes,
     $push: { pendingRecords: { $each: records } },
   };
@@ -263,7 +302,7 @@ async function writeWithRecords(
 }
 
 async function movePendingRecords(
-  database: Db,
+  database: QuickTixMongodbDatabase,
   ticket: StoredDocument,
 ): Promise<void> {
   const pending = readPendingRecords(ticket);
@@ -274,8 +313,7 @@ async function movePendingRecords(
     await insertNewDocuments(database, definition, documents);
   }
   const keys = pending.map(({ key }) => key);
-  // The driver's types reject `$pull` on untyped documents.
-  const update: Record<string, unknown> = {
+  const update = {
     $pull: { pendingRecords: { key: { $in: keys } } },
   };
   await openCollection(database, QUICKTIX_TICKET_DEFINITION).updateOne(
@@ -298,7 +336,7 @@ function readPendingRecords(ticket: StoredDocument | null): PendingRecord[] {
 }
 
 async function listPendingDocuments(
-  database: Db,
+  database: QuickTixMongodbDatabase,
   { table }: { table: string },
   ticketId: string,
 ): Promise<StoredDocument[]> {
@@ -337,12 +375,17 @@ function compareDocuments(
   return 0;
 }
 
-async function hasTicket(database: Db, ticketId: string): Promise<boolean> {
+async function hasTicket(
+  database: QuickTixMongodbDatabase,
+  ticketId: string,
+): Promise<boolean> {
   const tickets = openCollection(database, QUICKTIX_TICKET_DEFINITION);
   return (await tickets.findOne({ _id: ticketId })) !== null;
 }
 
-function createIdentityMethods(database: Db): QuickTixIdentityMethods {
+function createIdentityMethods(
+  database: QuickTixMongodbDatabase,
+): QuickTixIdentityMethods {
   const definition = QUICKTIX_IDENTITY_LINK_DEFINITION;
   const collection = openCollection(database, definition);
   const findLink = async (anonymousId: string) => {
@@ -371,15 +414,16 @@ function createIdentityMethods(database: Db): QuickTixIdentityMethods {
 }
 
 function openCollection(
-  database: Db,
+  database: QuickTixMongodbDatabase,
   { table }: { table: string },
-): Collection<StoredDocument> {
-  return database.collection<StoredDocument>(table);
+): StoredCollection {
+  // QuickTix writes every document itself, so it knows their shape.
+  return database.collection(table) as StoredCollection;
 }
 
 /** Inserts what is missing and leaves already stored records untouched. */
 async function insertNewRecords<StoredRecord>(
-  database: Db,
+  database: QuickTixMongodbDatabase,
   definition: QuickTixRecordDefinition<StoredRecord>,
   records: StoredRecord[],
 ): Promise<void> {
@@ -397,7 +441,7 @@ function toDocument<StoredRecord>(
 }
 
 async function insertNewDocuments(
-  database: Db,
+  database: QuickTixMongodbDatabase,
   definition: { table: string },
   documents: StoredDocument[],
 ): Promise<void> {
@@ -463,17 +507,15 @@ function buildScopeFilter(
 function buildOccurrenceUpdate({
   affectedUserId,
   occurredAt,
-}: QuickTixTicketOccurrence): UpdateFilter<StoredDocument> {
+}: QuickTixTicketOccurrence): Record<string, unknown> {
   const time = new Date(occurredAt);
-  // The driver's types reject `$inc` and `$addToSet` on untyped documents.
-  const update: Record<string, unknown> = {
+  return {
     $inc: { occurrenceCount: 1 },
     $set: { lastOccurredAt: time, updatedAt: time },
     ...(affectedUserId !== null && {
       $addToSet: { affectedUserIds: affectedUserId },
     }),
   };
-  return update;
 }
 
 function buildTicketFilter(query: QuickTixTicketQuery): StoredFilter {
@@ -497,5 +539,5 @@ function buildTicketFilter(query: QuickTixTicketQuery): StoredFilter {
     },
   ];
   const active = conditions.filter((condition) => Boolean(condition));
-  return active.length > 0 ? { $and: active as StoredFilter[] } : {};
+  return active.length > 0 ? { $and: active } : {};
 }
