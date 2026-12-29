@@ -149,6 +149,29 @@ export function quickTixToColumnName(field: string): string {
   return field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 }
 
+/** Names the given fields after their columns and leaves out the others. */
+export function quickTixToColumns<StoredRecord>(
+  definition: QuickTixRecordDefinition<StoredRecord>,
+  record: Partial<StoredRecord>,
+): Record<string, unknown> {
+  const entries = quickTixListFields(definition)
+    .filter(([field]) => Object.hasOwn(record, field))
+    .map(([field]) => [quickTixToColumnName(field), record[field]]);
+  return Object.fromEntries(entries) as Record<string, unknown>;
+}
+
+/** Tests whether a record still holds each of the expected values. */
+export function quickTixHoldsValues<StoredRecord extends object>(
+  record: StoredRecord,
+  expected: Partial<StoredRecord>,
+): boolean {
+  return Object.entries(expected).every(
+    ([field, value]) =>
+      JSON.stringify(record[field as keyof StoredRecord]) ===
+      JSON.stringify(value),
+  );
+}
+
 /** Converts what a driver returned into a record. */
 export function quickTixReadRecord<StoredRecord>(
   definition: QuickTixRecordDefinition<StoredRecord>,

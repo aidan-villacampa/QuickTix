@@ -1,13 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
-import { createClient } from "@supabase/supabase-js";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createQuickTixPostgresAdapter } from "../../src/adapters/postgres";
 import { createQuickTixSupabaseAdapter } from "../../src/adapters/supabase";
 import {
+  buildTestHistoryEntry,
   buildTestLogEvent,
   buildTestTicket,
+  buildTestUpdate,
+  describeQuickTixAdapterConformance,
 } from "./quickTixAdapterConformance";
 
 const FIRST_TIME = "2026-01-01T10:00:00.000Z";
@@ -33,6 +36,26 @@ function createStubbedAdapter(...responses: Response[]) {
     };
   };
   return { adapter: createQuickTixSupabaseAdapter({ client }), readRequest };
+}
+
+/** Calls the functions from `schema/supabase.sql` as the REST API would. */
+function createFunctionClient(database: PGlite): SupabaseClient {
+  const rpc = async (name: string, parameters: Record<string, unknown>) => {
+    const names = Object.keys(parameters);
+    const bindings = names.map((key, index) => `${key} => $${index + 1}`);
+    try {
+      const { rows } = await database.query<Record<string, unknown>>(
+        `SELECT * FROM public.${name}(${bindings.join(", ")})`,
+        Object.values(parameters),
+      );
+      // Functions that return one value answer with it, not with a row.
+      const isScalar = rows[0] !== undefined && name in rows[0];
+      return { data: isScalar ? rows[0]?.[name] : rows, error: null };
+    } catch (error) {
+      return { data: null, error };
+    }
+  };
+  return { rpc } as unknown as SupabaseClient;
 }
 
 const withCount = (count: number) =>
@@ -106,15 +129,29 @@ describe("supabase adapter requests", () => {
   });
 
   it("maps update results, conflicts and other failures", async () => {
-    const { adapter } = createStubbedAdapter(
-      withCount(1),
-      withCount(0),
+    const { adapter, readRequest } = createStubbedAdapter(
+      Response.json("written"),
+      Response.json("missing"),
       Response.json({ code: "23505", message: "duplicate" }, { status: 409 }),
       Response.json({ code: "42501", message: "denied" }, { status: 403 }),
     );
     const update = () =>
-      adapter.quickTixUpdateTicket("ticket-1", { status: "closed" });
+      adapter.quickTixUpdateTicket(
+        buildTestUpdate({
+          expected: { assigneeId: null },
+          changes: { status: "closed" },
+          historyEntries: [buildTestHistoryEntry()],
+        }),
+      );
     expect(await update()).toBe("written");
+    const { url, body } = readRequest(0);
+    expect(url.pathname).toBe("/rest/v1/rpc/quicktix_update_ticket");
+    expect(body).toMatchObject({
+      target_ticket_id: "ticket-1",
+      expected_values: { assignee_id: null },
+      new_values: { status: "closed" },
+      history_entries: [{ history_id: "history-1", next_value: ["billing"] }],
+    });
     expect(await update()).toBe("missing");
     expect(await update()).toBe("conflict");
     await expect(update()).rejects.toMatchObject({ code: "storage_failure" });
@@ -145,7 +182,7 @@ describe("supabase schema", () => {
     readFile(new URL(`../../schema/${fileName}`, import.meta.url), "utf8");
   afterAll(() => database.close());
 
-  it("locks browsers out and counts occurrences for the server", async () => {
+  beforeAll(async () => {
     await database.exec(
       "CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;",
     );
@@ -153,6 +190,29 @@ describe("supabase schema", () => {
     const supabaseSchema = await readSchema("supabase.sql");
     await database.exec(supabaseSchema);
     await database.exec(supabaseSchema);
+  });
+
+  // The REST API needs a server, so only the four functions are Supabase's.
+  describeQuickTixAdapterConformance(
+    "supabase functions (PGlite)",
+    async () => {
+      await database.exec(
+        "TRUNCATE quicktix_log_events, quicktix_tickets, quicktix_identity_links CASCADE",
+      );
+      const client = createFunctionClient(database);
+      const supabase = createQuickTixSupabaseAdapter({ client });
+      return {
+        ...createQuickTixPostgresAdapter({ pool: database }),
+        quickTixUpdateTicket: supabase.quickTixUpdateTicket,
+        quickTixRecordTicketOccurrence: supabase.quickTixRecordTicketOccurrence,
+        quickTixInsertTicketComment: supabase.quickTixInsertTicketComment,
+        quickTixInsertTicketAttachment: supabase.quickTixInsertTicketAttachment,
+      };
+    },
+  );
+
+  it("locks browsers out and counts occurrences for the server", async () => {
+    await database.exec("TRUNCATE quicktix_tickets CASCADE");
     await createQuickTixPostgresAdapter({
       pool: database,
     }).quickTixInsertTicket(
@@ -167,6 +227,15 @@ describe("supabase schema", () => {
     for (const role of ["anon", "authenticated"]) {
       await database.exec(`SET ROLE ${role}`);
       await expect(callFunction("user-2")).rejects.toThrow("permission denied");
+      for (const call of [
+        "quicktix_update_ticket('ticket-1', '{}', '{}', '[]')",
+        "quicktix_insert_ticket_comment('{}', '{}')",
+        "quicktix_insert_ticket_attachment('{}', '{}')",
+      ]) {
+        await expect(database.query(`SELECT public.${call}`)).rejects.toThrow(
+          "permission denied",
+        );
+      }
       await expect(
         database.query("SELECT * FROM quicktix_tickets"),
       ).rejects.toThrow("permission denied");

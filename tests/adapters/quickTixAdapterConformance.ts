@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { QuickTixStorageAdapter } from "../../src/adapters/QuickTixStorageAdapter";
+import type {
+  QuickTixStorageAdapter,
+  QuickTixTicketUpdate,
+} from "../../src/adapters/QuickTixStorageAdapter";
 import type {
   QuickTixLogEvent,
   QuickTixTicket,
+  QuickTixTicketHistoryEntry,
 } from "../../src/shared/quickTixTypes";
 
 const FIRST_TIME = "2026-01-01T10:00:00.000Z";
@@ -55,6 +59,34 @@ export function buildTestTicket(
   };
 }
 
+export function buildTestHistoryEntry(
+  overrides: Partial<QuickTixTicketHistoryEntry> = {},
+): QuickTixTicketHistoryEntry {
+  return {
+    historyId: "history-1",
+    ticketId: "ticket-1",
+    actorId: "developer-1",
+    actorRole: "developer",
+    field: "tags",
+    previousValue: null,
+    nextValue: ["billing"],
+    createdAt: FIRST_TIME,
+    ...overrides,
+  };
+}
+
+export function buildTestUpdate(
+  overrides: Partial<QuickTixTicketUpdate> = {},
+): QuickTixTicketUpdate {
+  return {
+    ticketId: "ticket-1",
+    expected: {},
+    changes: {},
+    historyEntries: [],
+    ...overrides,
+  };
+}
+
 /** Every storage adapter must pass this suite against an empty database. */
 export function describeQuickTixAdapterConformance(
   adapterName: string,
@@ -62,6 +94,13 @@ export function describeQuickTixAdapterConformance(
 ): void {
   describe(`${adapterName} adapter conformance`, () => {
     let adapter: QuickTixStorageAdapter;
+    const update = (overrides: Partial<QuickTixTicketUpdate>) =>
+      adapter.quickTixUpdateTicket(buildTestUpdate(overrides));
+    const listHistoryIds = async () => {
+      const entries =
+        await adapter.quickTixListTicketHistoryEntries("ticket-1");
+      return entries.map((entry) => entry.historyId);
+    };
 
     beforeEach(async () => {
       adapter = await createEmptyAdapter();
@@ -194,15 +233,15 @@ export function describeQuickTixAdapterConformance(
         expect(await adapter.quickTixInsertTicket(second)).toBe("conflict");
         expect(await adapter.quickTixGetTicket("ticket-2")).toBeNull();
 
-        await adapter.quickTixUpdateTicket("ticket-1", {
-          openFingerprint: null,
-        });
+        await update({ changes: { openFingerprint: null } });
         expect(await adapter.quickTixInsertTicket(second)).toBe("written");
         expect(
-          await adapter.quickTixUpdateTicket("ticket-1", {
-            openFingerprint: "same",
+          await update({
+            changes: { openFingerprint: "same" },
+            historyEntries: [buildTestHistoryEntry()],
           }),
         ).toBe("conflict");
+        expect(await listHistoryIds()).toEqual([]);
       });
 
       it("allows many tickets without a fingerprint", async () => {
@@ -224,20 +263,83 @@ export function describeQuickTixAdapterConformance(
           affectedUserIds: ["user-9"],
           updatedAt: THIRD_TIME,
         };
-        expect(await adapter.quickTixUpdateTicket("ticket-1", changes)).toBe(
-          "written",
-        );
+        expect(await update({ changes })).toBe("written");
         expect(await adapter.quickTixGetTicket("ticket-1")).toEqual({
           ...ticket,
           ...changes,
         });
         // Repeating the same update must not be mistaken for a missing row.
-        expect(await adapter.quickTixUpdateTicket("ticket-1", changes)).toBe(
-          "written",
+        expect(await update({ changes })).toBe("written");
+        expect(await update({ ticketId: "missing", changes })).toBe("missing");
+      });
+
+      it("writes changes and history only if every expected value holds", async () => {
+        const current = {
+          status: "open" as const,
+          assigneeId: null,
+          tags: ["a", "b"],
+          affectedUserIds: [],
+        };
+        const ticket = buildTestTicket(current);
+        await adapter.quickTixInsertTicket(ticket);
+        const attempt = (expected: QuickTixTicketUpdate["expected"]) =>
+          update({
+            expected: { ...current, ...expected },
+            changes: { status: "closed" },
+            historyEntries: [buildTestHistoryEntry()],
+          });
+        for (const outdated of [
+          { status: "reopened" as const },
+          { assigneeId: "developer-1" },
+          { tags: ["a"] },
+          { affectedUserIds: ["user-1"] },
+        ]) {
+          expect(await attempt(outdated)).toBe("stale");
+        }
+        expect(await adapter.quickTixGetTicket("ticket-1")).toEqual(ticket);
+        expect(await listHistoryIds()).toEqual([]);
+
+        expect(await attempt({})).toBe("written");
+        expect(await adapter.quickTixGetTicket("ticket-1")).toEqual({
+          ...ticket,
+          status: "closed",
+        });
+        expect(await listHistoryIds()).toEqual(["history-1"]);
+      });
+
+      it("lets one of several simultaneous updates through", async () => {
+        await adapter.quickTixInsertTicket(buildTestTicket());
+        const outcomes = await Promise.all(
+          ["one", "two", "three"].map((historyId) =>
+            update({
+              expected: { status: "open" },
+              changes: { status: "closed" },
+              historyEntries: [buildTestHistoryEntry({ historyId })],
+            }),
+          ),
         );
-        expect(await adapter.quickTixUpdateTicket("missing", changes)).toBe(
-          "missing",
+        expect(outcomes.sort()).toEqual(["stale", "stale", "written"]);
+        expect(await listHistoryIds()).toHaveLength(1);
+      });
+
+      it("keeps occurrences that arrive during updates", async () => {
+        await adapter.quickTixInsertTicket(
+          buildTestTicket({ fingerprint: "same", openFingerprint: "same" }),
         );
+        const priorities = ["low", "high", "urgent"] as const;
+        await Promise.all(
+          priorities.flatMap((priority) => [
+            adapter.quickTixRecordTicketOccurrence({
+              openFingerprint: "same",
+              affectedUserId: priority,
+              occurredAt: THIRD_TIME,
+            }),
+            update({ changes: { priority } }),
+          ]),
+        );
+        const ticket = await adapter.quickTixGetTicket("ticket-1");
+        expect(ticket?.occurrenceCount).toBe(1 + priorities.length);
+        expect(ticket?.affectedUserIds).toHaveLength(priorities.length);
       });
 
       it("counts concurrent occurrences without losing any", async () => {
@@ -369,16 +471,20 @@ export function describeQuickTixAdapterConformance(
         uploadedById: null,
         createdAt: FIRST_TIME,
       };
-      const historyEntry = {
-        historyId: "history-1",
-        ticketId: "ticket-1",
-        actorId: "developer-1",
-        actorRole: "developer" as const,
-        field: "tags",
-        previousValue: null,
-        nextValue: ["billing"],
-        createdAt: FIRST_TIME,
-      };
+      const historyEntry = buildTestHistoryEntry();
+      const addComment = (
+        added: ReturnType<typeof comment>,
+        historyId: string,
+      ) =>
+        adapter.quickTixInsertTicketComment(
+          added,
+          buildTestHistoryEntry({ historyId, ticketId: added.ticketId }),
+        );
+      const addAttachment = (historyId: string) =>
+        adapter.quickTixInsertTicketAttachment(
+          attachment,
+          buildTestHistoryEntry({ historyId }),
+        );
 
       beforeEach(async () => {
         await adapter.quickTixInsertTicket(buildTestTicket());
@@ -387,11 +493,11 @@ export function describeQuickTixAdapterConformance(
       it("stores each record type oldest first", async () => {
         const later = comment("comment-2", THIRD_TIME);
         const earlier = comment("comment-1", FIRST_TIME);
-        await adapter.quickTixInsertTicketComment(later);
-        await adapter.quickTixInsertTicketComment(earlier);
-        await adapter.quickTixInsertTicketAttachment(attachment);
         await adapter.quickTixInsertTicketHistoryEntries([historyEntry]);
         await adapter.quickTixInsertTicketHistoryEntries([]);
+        expect(await addComment(later, "history-2")).toBe("written");
+        expect(await addComment(earlier, "history-3")).toBe("written");
+        expect(await addAttachment("history-4")).toBe("written");
 
         expect(await adapter.quickTixListTicketComments("ticket-1")).toEqual([
           earlier,
@@ -402,8 +508,31 @@ export function describeQuickTixAdapterConformance(
         );
         expect(
           await adapter.quickTixListTicketHistoryEntries("ticket-1"),
-        ).toEqual([historyEntry]);
+        ).toEqual(
+          ["history-1", "history-2", "history-3", "history-4"].map(
+            (historyId) => buildTestHistoryEntry({ historyId }),
+          ),
+        );
         expect(await adapter.quickTixListTicketComments("missing")).toEqual([]);
+      });
+
+      it("refuses a repeated or orphaned record, and its history", async () => {
+        const first = comment("comment-1", FIRST_TIME);
+        await addComment(first, "history-1");
+        await addAttachment("history-2");
+        const repeated = { ...first, body: "Changed" };
+        expect(await addComment(repeated, "history-3")).toBe("duplicate");
+        expect(await addAttachment("history-4")).toBe("duplicate");
+        const orphan = {
+          ...comment("comment-2", FIRST_TIME),
+          ticketId: "gone",
+        };
+        expect(await addComment(orphan, "history-5")).toBe("missing");
+        expect(await adapter.quickTixListTicketComments("ticket-1")).toEqual([
+          first,
+        ]);
+        expect(await adapter.quickTixListTicketComments("gone")).toEqual([]);
+        expect(await listHistoryIds()).toEqual(["history-1", "history-2"]);
       });
 
       it("keeps the trail after the log is purged", async () => {
@@ -433,10 +562,8 @@ export function describeQuickTixAdapterConformance(
       });
 
       it("deletes a ticket with everything attached to it", async () => {
-        await adapter.quickTixInsertTicketComment(
-          comment("comment-1", FIRST_TIME),
-        );
-        await adapter.quickTixInsertTicketAttachment(attachment);
+        await addComment(comment("comment-1", FIRST_TIME), "history-2");
+        await addAttachment("history-3");
         await adapter.quickTixInsertTicketHistoryEntries([historyEntry]);
         await adapter.quickTixInsertTicketTrailEvents("ticket-1", [
           buildTestLogEvent(),
@@ -469,6 +596,10 @@ export function describeQuickTixAdapterConformance(
             userId: "user-2",
           }),
         ).toEqual(link);
+        expect(await adapter.quickTixGetIdentityLink("anonymous-1")).toEqual(
+          link,
+        );
+        expect(await adapter.quickTixGetIdentityLink("unknown")).toBeNull();
         expect(await adapter.quickTixListLinkedAnonymousIds("user-1")).toEqual([
           "anonymous-1",
         ]);
