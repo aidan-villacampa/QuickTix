@@ -25,6 +25,8 @@ export default tseslint.config(
     plugins: { "import-x": importPlugin },
     settings: {
       "import-x/resolver-next": [createTypeScriptImportResolver()],
+      // Otherwise the order depends on whether the package has been built.
+      "import-x/internal-regex": "^quicktix(/|$)",
     },
     rules: {
       "import-x/no-default-export": "error",
@@ -93,7 +95,7 @@ export default tseslint.config(
     rules: { "import-x/no-default-export": "off" },
   },
   {
-    files: ["examples/**/*.mjs"],
+    files: ["{examples,scripts}/**/*.mjs"],
     languageOptions: { globals: globals.node },
   },
   prettierConfig,
