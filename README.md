@@ -1,31 +1,43 @@
 # QuickTix
 
-QuickTix is a headless ticket and support library for web applications, written in TypeScript.
+**Support tickets that show what the user did before the bug, stored in your own database.**
 
-It records what each user does, turns problems into tickets, and attaches the user's recent activity to every ticket so a developer can see what led up to it. Everything is stored in your own database. QuickTix ships no interface: you build the screens, and it supplies the tools behind them.
+"The pay button doesn't work" isn't much to go on. QuickTix is a TypeScript library that attaches the user's recent activity to every ticket, so you can see what led up to it:
+
+```text
+14:01:19  navigation   /checkout
+14:01:42  interaction  click "Apply"
+14:01:42  network      POST /api/discounts  404
+14:02:00  interaction  click "Pay now"
+14:02:00  error        TypeError: Cannot read properties of undefined
+```
+
+Users can open tickets themselves, and uncaught browser errors open them automatically. If the same error happens again, it's added to the open ticket instead of creating another.
+
+## Why QuickTix
+
+- **Your data stays with you.** Tickets and activity go to your own database, with no QuickTix account or hosted service.
+- **It fits your app.** There's no built-in interface. You build the screens, and QuickTix handles the tickets, access rules and history behind them.
+- **It's careful with privacy.** It never records what people type into fields, hides common secrets such as passwords and tokens, and lets you switch off anything you don't want captured.
+- **It's light.** There are no runtime dependencies.
+
+Works with PostgreSQL, MySQL, Supabase, Prisma, Drizzle and MongoDB, or an adapter you write.
+
+## Is it right for you?
+
+**A good fit** if you have a web app with a Node.js 22+ server and want support tickets inside your own product.
+
+**Not a good fit** if you want a ready-made help desk, live chat or session video replay.
+
+**QuickTix is new**, and its API may still change before 1.0. PostgreSQL, MySQL and MongoDB are tested against live databases. Supabase and Drizzle are tested against an in-process PostgreSQL engine, and Prisma against a stand-in.
 
 ## What you get
 
-- **Per-user activity logs:** custom events, errors, failed requests, page changes, clicks, console output and browser details. Each source can be switched off.
-- **Tickets with a look-back trail:** opened by users, by browser errors or by server errors. The user's recent events are copied onto the ticket.
-- **Duplicate grouping:** a repeated error adds to its open ticket instead of opening another.
+- **Activity logs:** custom events, errors, failed requests, page changes, clicks, console output and browser details.
 - **Support workflow:** status, priority, severity, assignment, tags, comments, internal notes, attachments and full change history.
-- **Access rules:** users see only their own tickets. Support and developer roles see all of them. You decide who has which role.
-- **Privacy tools:** built-in redaction, your own redaction hook, log retention, and export and deletion of one user's data.
-- **Your storage:** PostgreSQL, MySQL, Supabase, Prisma, Drizzle, MongoDB, or an adapter you write.
-- **GitHub issues:** an optional sync that opens an issue for each ticket.
-
-There are no runtime dependencies.
-
-## What QuickTix connects to
-
-Security scanners report that this package uses the network. These are all the requests it makes:
-
-- **The browser client** sends activity and tickets to your own server, at the `endpoint` you set.
-- **The GitHub sync** calls `api.github.com`, or the `apiUrl` you set. It does so only if you create the sync with your own token.
-
-The storage adapters use the database connection you pass in. QuickTix sends nothing to its author, reads no environment variables or files, and runs no install scripts.
-
+- **Access rules:** users see only their own tickets, while support and developer roles see them all. You decide who has which role.
+- **Privacy tools:** redaction, log retention, and export or deletion of one user's data.
+- **GitHub issues:** an optional sync that opens an issue for each new ticket.
 ## Install
 
 ```sh
