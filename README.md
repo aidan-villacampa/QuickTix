@@ -31,6 +31,15 @@ Works with PostgreSQL, MySQL, Supabase, Prisma, Drizzle and MongoDB, or an adapt
 
 **QuickTix is new**, and its API may still change before 1.0. PostgreSQL, MySQL and MongoDB are tested against live databases. Supabase and Drizzle are tested against an in-process PostgreSQL engine, and Prisma against a stand-in.
 
+## What QuickTix connects to
+
+Security scanners report that this package uses the network. These are all the requests it makes:
+
+- **The browser client** sends activity and tickets to your own server, at the `endpoint` you set.
+- **The GitHub sync** calls `api.github.com`, or the `apiUrl` you set. It does so only if you create the sync with your own token.
+
+The storage adapters use the database connection you pass in. QuickTix sends nothing to its author, reads no environment variables or files, and runs no install scripts.
+
 ## What you get
 
 - **Activity logs:** custom events, errors, failed requests, page changes, clicks, console output and browser details.
