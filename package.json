@@ -1,9 +1,7 @@
 {
   "name": "quicktix",
-release-0.2.2
   "version": "0.2.2",
   "description": "Support tickets that show what the user did before the bug, stored in your own database.",
-main
   "author": "Aidan Villacampa",
   "license": "MIT",
   "repository": {
