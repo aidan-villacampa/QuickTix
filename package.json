@@ -1,6 +1,6 @@
 {
   "name": "quicktix",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Headless ticket and support library: per-user activity logging and developer tickets, stored in your own database. No GUI included.",
   "author": "Aidan Villacampa",
   "license": "MIT",
